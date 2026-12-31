@@ -12,7 +12,7 @@ use mod_api::{
     ClientHost, ClientTickPostEvent, ClientTickPreEvent, Flow, Hooks, KeyConflictContext,
     KeyRegistration, MouseButtonPreEvent, MouseScrollingEvent, RegistrationContext, Registrar,
     RenderGuiPostEvent, RenderGuiPreEvent, RenderHandEvent, ScreenMouseButtonPressedPreEvent,
-    ScreenRenderPostEvent, SettingSpec, SettingValue, ZoomEvent,
+    ScreenRenderPostEvent, SettingChangedEvent, SettingSpec, SettingValue, ZoomEvent,
 };
 
 /// The mod's id: its settings folder and its keys' lines.
@@ -451,6 +451,9 @@ struct State {
     menu_close: bool,
     /// What the FullBright module last got the game to take.
     fb_sync: fullbright::Sync,
+    /// A FullBright value asked for outside the tick (the ClickGUI, the settings page): the
+    /// next tick applies it directly, without re-reading the setting.
+    fb_pending: Option<bool>,
 }
 
 #[derive(Default)]
@@ -501,6 +504,12 @@ impl Menu {
             self.state().fb_down = false;
             return;
         }
+        // A value asked for where only `&dyn` was held (ClickGUI click, settings page): apply
+        // it now, directly, rather than trusting a re-read of the setting this tick.
+        if let Some(on) = self.state().fb_pending.take() {
+            let ok = host.set_fullbright(on);
+            self.state().fb_sync.settled(on, ok);
+        }
         // The keyboard's repeats of a held key are clicks too.
         let mut clicked = false;
         while host.consume_click(ID, fullbright::KEY) {
@@ -511,6 +520,10 @@ impl Menu {
         if fullbright::pressed(clicked, was_down) && host.playing() {
             let on = !host.setting_bool(fullbright::SETTING).unwrap_or(false);
             host.set_setting(ID, fullbright::SETTING, if on { "true" } else { "false" });
+            // Apply the flip we just asked for, this tick, instead of waiting for the sync
+            // below to agree with a re-read.
+            let ok = host.set_fullbright(on);
+            self.state().fb_sync.settled(on, ok);
         }
         self.state().fb_down = down;
         let wanted = host.setting_bool(fullbright::SETTING).unwrap_or(false);
@@ -555,6 +568,9 @@ impl Menu {
             menu::Action::Toggle(key) => {
                 let on = !host.setting_bool(key).unwrap_or(false);
                 host.set_setting(ID, key, if on { "true" } else { "false" });
+                if key == fullbright::SETTING {
+                    self.state().fb_pending = Some(on);
+                }
             }
             menu::Action::Range(key) => {
                 let step = menu::range_step(mouse, row.rect);
@@ -711,6 +727,19 @@ impl Hooks for Menu {
                 *color,
                 true,
             );
+        }
+    }
+
+    /// The player changed one of our settings on its page: the new value is kept already, so
+    /// queue FullBright's for the next tick to apply directly.
+    fn setting_changed(&self, host: &dyn ClientHost, event: &mut SettingChangedEvent<'_>) {
+        if event.mod_id != ID {
+            return;
+        }
+        if event.key == fullbright::SETTING
+            && let Some(on) = host.setting_bool(fullbright::SETTING)
+        {
+            self.state().fb_pending = Some(on);
         }
     }
 

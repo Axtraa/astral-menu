@@ -731,15 +731,16 @@ impl Hooks for Menu {
     }
 
     /// The player changed one of our settings on its page: the new value is kept already, so
-    /// queue FullBright's for the next tick to apply directly.
-    fn setting_changed(&self, host: &dyn ClientHost, event: &mut SettingChangedEvent<'_>) {
+    /// FullBright's is applied now, directly.
+    fn setting_changed(&self, host: &mut dyn ClientHost, event: &mut SettingChangedEvent<'_>) {
         if event.mod_id != ID {
             return;
         }
         if event.key == fullbright::SETTING
             && let Some(on) = host.setting_bool(fullbright::SETTING)
         {
-            self.state().fb_pending = Some(on);
+            let ok = host.set_fullbright(on);
+            self.state().fb_sync.settled(on, ok);
         }
     }
 

@@ -9,7 +9,7 @@
 use std::sync::Mutex;
 
 use mod_api::{
-    ClientHost, ClientTickPostEvent, ClientTickPreEvent, Corner, Flow, Hooks, KeyConflictContext,
+    ClientHost, ClientTickPostEvent, ClientTickPreEvent, Flow, Hooks, KeyConflictContext,
     KeyRegistration, MouseButtonPreEvent, MouseScrollingEvent, RegistrationContext, Registrar,
     RenderGuiPostEvent, RenderGuiPreEvent, RenderHandEvent, ScreenMouseButtonPressedPreEvent,
     ScreenRenderPostEvent, SettingSpec, SettingValue, ZoomEvent,
@@ -446,6 +446,9 @@ struct State {
     fb_down: bool,
     /// Whether the menu key was down last tick (its edge opens or closes our screen).
     menu_down: bool,
+    /// A click outside the panel asked (in a hook that only reads) for the screen to close;
+    /// the next tick, which holds `&mut`, closes it.
+    menu_close: bool,
     /// What the FullBright module last got the game to take.
     fb_sync: fullbright::Sync,
 }
@@ -520,6 +523,9 @@ impl Menu {
     /// One tick of the menu key: a fresh press opens our screen, pressed again while it is open
     /// it closes (Escape closes it too, by the game). The reading is by edge, like the zoom key's.
     fn tick_menu_key(&self, host: &mut dyn ClientHost) {
+        if std::mem::take(&mut self.state().menu_close) && host.mod_screen() == Some(ID) {
+            host.mod_screen_close(ID);
+        }
         let down = host.is_down(ID, menu::KEY);
         let was_down = self.state().menu_down;
         if down && !was_down {
@@ -533,16 +539,16 @@ impl Menu {
     }
 
     /// Applies a click on the panel: a row's action writes its setting (the tick then applies
-    /// FullBright, the next frame redraws), a click outside the panel closes the screen.
-    fn menu_click(&self, host: &mut dyn ClientHost, screen: [f32; 4], mouse: [f32; 2]) {
+    /// FullBright, the next frame redraws). True when the click was outside the panel and the
+    /// screen should close — done by the caller, whose hook may not hold `&mut`.
+    fn menu_click(&self, host: &dyn ClientHost, screen: [f32; 4], mouse: [f32; 2]) -> bool {
         let values = menu::Values::read(host);
         let (panel, rows) = menu::layout(screen, &values);
         if !menu::inside(mouse, panel) {
-            host.mod_screen_close(ID);
-            return;
+            return true;
         }
         let Some(row) = rows.iter().find(|row| menu::inside(mouse, row.rect)) else {
-            return;
+            return false;
         };
         match row.action {
             menu::Action::Header => {}
@@ -573,6 +579,7 @@ impl Menu {
                 host.set_setting(ID, key, &next.to_string());
             }
         }
+        false
     }
 }
 
@@ -793,10 +800,11 @@ impl Hooks for Menu {
         );
     }
 
-    /// A click on our screen: a row acts, outside the panel closes. Left button only.
+    /// A click on our screen: a row acts, outside the panel closes (the next tick closes it:
+    /// this hook only reads). Left button only.
     fn screen_mouse_button_pressed_pre(
         &self,
-        host: &mut dyn ClientHost,
+        host: &dyn ClientHost,
         event: &mut ScreenMouseButtonPressedPreEvent<'_>,
     ) -> Flow {
         if event.screen.id != "mod" || host.mod_screen() != Some(ID) {
@@ -806,7 +814,9 @@ impl Hooks for Menu {
             return Flow::Continue;
         }
         let (rect, mouse) = (event.screen.rect, event.screen.mouse);
-        self.menu_click(host, rect, mouse);
+        if self.menu_click(host, rect, mouse) {
+            self.state().menu_close = true;
+        }
         Flow::Cancel
     }
 }

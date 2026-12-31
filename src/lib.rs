@@ -12,10 +12,10 @@ use std::sync::Mutex;
 
 use mod_api::{
     ClientHost, ClientOption, ClientOptionValue, ClientTickPostEvent, ClientTickPreEvent, Flow,
-    Hooks, KeyConflictContext,
-    KeyRegistration, MouseButtonPreEvent, MouseScrollingEvent, RegistrationContext, Registrar,
-    RenderGuiPreEvent, RenderHandEvent, ScreenMouseButtonPressedPreEvent,
-    ScreenRenderPostEvent, SettingChangedEvent, SettingSpec, SettingValue, ZoomEvent,
+    Hooks, Identifier, KeyConflictContext, KeyRegistration, ModPostEffect, ModPostEffectsEvent,
+    MouseButtonPreEvent, MouseScrollingEvent, RegistrationContext, Registrar, RenderGuiPreEvent,
+    RenderHandEvent, ScreenMouseButtonPressedPreEvent, ScreenRenderPostEvent,
+    SettingChangedEvent, SettingSpec, SettingValue, ZoomEvent,
 };
 
 /// The mod's id: its settings folder and its keys' lines.
@@ -24,7 +24,7 @@ pub const ID: &str = "astral_menu";
 /// Every setting the player picks on the mod's page in Options > Mods, grouped by module:
 /// `zoom` switches the Zoom module off (its sub-settings only apply while it is on), `fullbright`
 /// is the FullBright module's state (the key flips it, the page shows it).
-pub fn settings() -> [SettingSpec; 8] {
+pub fn settings() -> [SettingSpec; 9] {
     [
         SettingSpec::toggle("zoom", "astral_menu.setting.zoom", true)
             .tooltip("astral_menu.setting.zoom.tooltip"),
@@ -49,6 +49,8 @@ pub fn settings() -> [SettingSpec; 8] {
             .tooltip("astral_menu.setting.fullbright.tooltip"),
         SettingSpec::toggle("fullbright_gamma", "astral_menu.setting.fullbright_gamma", true)
             .tooltip("astral_menu.setting.fullbright_gamma.tooltip"),
+        SettingSpec::range("fullbright_boost", "astral_menu.setting.fullbright_boost", 1.0, 3.0, 0.5, 2.0)
+            .tooltip("astral_menu.setting.fullbright_boost.tooltip"),
     ]
 }
 
@@ -323,6 +325,7 @@ mod menu {
         pub zoom_middle_reset: bool,
         pub fullbright: bool,
         pub fullbright_gamma: bool,
+        pub fullbright_boost: f64,
     }
 
     impl Values {
@@ -339,6 +342,10 @@ mod menu {
                 zoom_middle_reset: host.setting_bool("zoom_middle_reset").unwrap_or(false),
                 fullbright: host.setting_bool("fullbright").unwrap_or(false),
                 fullbright_gamma: host.setting_bool("fullbright_gamma").unwrap_or(true),
+                fullbright_boost: host
+                    .setting_f64("fullbright_boost")
+                    .unwrap_or(2.0)
+                    .clamp(1.0, 3.0),
             }
         }
 
@@ -561,6 +568,7 @@ mod menu {
                         Action::Toggle("fullbright_gamma"),
                         "Gamma max on servers",
                     );
+                    push(&mut rows, Action::Range("fullbright_boost"), "Gamma boost");
                 }
             }
         }
@@ -819,12 +827,13 @@ impl Menu {
             menu::Action::Range(key) => {
                 let step = menu::range_step(mouse, row.rect);
                 if step != 0.0 {
-                    let value = (host
-                        .setting_f64(key)
-                        .unwrap_or(zoom::LEVEL_DEFAULT)
-                        + step)
-                        .clamp(zoom::LEVEL_MIN, zoom::LEVEL_MAX)
-                        .round();
+                    let (min, max, default) = if key == "fullbright_boost" {
+                        (1.0, 3.0, 2.0)
+                    } else {
+                        (zoom::LEVEL_MIN, zoom::LEVEL_MAX, zoom::LEVEL_DEFAULT)
+                    };
+                    let value =
+                        (host.setting_f64(key).unwrap_or(default) + step).clamp(min, max).round();
                     let text = if value.fract() == 0.0 {
                         format!("{value:.0}")
                     } else {
@@ -874,6 +883,7 @@ impl Hooks for Menu {
             ("zoom_middle_reset", "astral_menu.category.zoom"),
             ("fullbright", "astral_menu.category.fullbright"),
             ("fullbright_gamma", "astral_menu.category.fullbright"),
+            ("fullbright_boost", "astral_menu.category.fullbright"),
         ] {
             let _ = r.categorize_setting(key, category);
         }
@@ -887,6 +897,7 @@ impl Hooks for Menu {
             let _ = r.show_setting_when_choice(key, "zoom", SettingValue::Toggle(true));
         }
         let _ = r.show_setting_when_choice("fullbright_gamma", "fullbright", SettingValue::Toggle(true));
+        let _ = r.show_setting_when_choice("fullbright_boost", "fullbright", SettingValue::Toggle(true));
     }
 
     fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
@@ -945,6 +956,25 @@ impl Hooks for Menu {
         {
             let ok = host.set_fullbright(on);
             self.state().fb_sync.settled(on, ok);
+        }
+    }
+
+    /// The gamma-boost post chain, requested for this frame only while FullBright is wanted
+    /// but the game holds it off (a remote server) — its shader lifts the picture past what
+    /// the vanilla Brightness slider allows, with the boost as the chain's private parameter.
+    fn mod_post_effects(&self, host: &dyn ClientHost, event: &mut ModPostEffectsEvent<'_>) {
+        if !host.on(ID) || host.fullbright() {
+            return;
+        }
+        if !host.setting_bool(fullbright::SETTING).unwrap_or(false) {
+            return;
+        }
+        let boost = host.setting_f64("fullbright_boost").unwrap_or(2.0).clamp(1.0, 3.0);
+        if boost <= 1.0 {
+            return;
+        }
+        if let Ok(id) = Identifier::parse("astral_menu:gamma_boost") {
+            event.effects.push(ModPostEffect::new(id, [(1.0 / boost) as f32, 0.0, 0.0, 1.0]));
         }
     }
 
@@ -1084,14 +1114,18 @@ impl Hooks for Menu {
                                 row.rect[0] + row.rect[2] - menu::PAD - draw.text_width(value);
                             draw.text(value, [at, row.rect[1] + 4.0], color, true);
                         }
-                        menu::Action::Range(_) => {
+                        menu::Action::Range(key) => {
                             draw.text(
                                 row.label,
                                 [row.rect[0], row.rect[1] + 4.0],
                                 menu::INK,
                                 true,
                             );
-                            let value = format!("{:.0}x", values.zoom_level);
+                            let value = if key == "fullbright_boost" {
+                                format!("{:.1}x", values.fullbright_boost)
+                            } else {
+                                format!("{:.0}x", values.zoom_level)
+                            };
                             let at =
                                 row.rect[0] + row.rect[2] - menu::PAD - draw.text_width(&value);
                             let third = row.rect[2] / 3.0;
@@ -1276,11 +1310,12 @@ mod tests {
             zoom_middle_reset: false,
             fullbright: true,
             fullbright_gamma: true,
+            fullbright_boost: 2.0,
         };
         let off = menu::Values { zoom: false, ..on };
         assert_eq!(menu::module_rows(menu::Module::Zoom, 0.0, 0.0, 100.0, &on).len(), 6);
         assert_eq!(menu::module_rows(menu::Module::Zoom, 0.0, 0.0, 100.0, &off).len(), 1);
-        assert_eq!(menu::module_rows(menu::Module::Fullbright, 0.0, 0.0, 100.0, &on).len(), 2);
+        assert_eq!(menu::module_rows(menu::Module::Fullbright, 0.0, 0.0, 100.0, &on).len(), 3);
         let off = menu::Values { fullbright: false, ..on };
         assert_eq!(menu::module_rows(menu::Module::Fullbright, 0.0, 0.0, 100.0, &off).len(), 1);
     }

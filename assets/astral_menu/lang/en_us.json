@@ -20,5 +20,7 @@
   "astral_menu.setting.fullbright": "Fullbright",
   "astral_menu.setting.fullbright.tooltip": "Draws the world at full light. The same switch as Horizon's own Fullbright in Video Settings; press the Fullbright key to flip it. Horizon keeps it off on other people's servers.",
   "astral_menu.setting.fullbright_gamma": "Fullbright: gamma fallback on servers",
-  "astral_menu.setting.fullbright_gamma.tooltip": "When Horizon holds Fullbright off (remote servers like Hypixel), raise the vanilla Brightness option to maximum instead. Your previous brightness is restored when you leave the server or turn Fullbright off."
+  "astral_menu.setting.fullbright_gamma.tooltip": "When Horizon holds Fullbright off (remote servers like Hypixel), raise the vanilla Brightness option to maximum instead. Your previous brightness is restored when you leave the server or turn Fullbright off.",
+  "astral_menu.setting.fullbright_boost": "Gamma boost",
+  "astral_menu.setting.fullbright_boost.tooltip": "How much a post-effect shader lifts the picture where the game holds Fullbright off (1.0 = off, up to 3.0). Stacks with Gamma max on servers."
 }

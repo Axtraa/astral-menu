@@ -20,5 +20,7 @@
   "astral_menu.setting.fullbright": "Fullbright",
   "astral_menu.setting.fullbright.tooltip": "Affiche le monde avec la lumière maximale. C'est le même interrupteur que le Fullbright d'Horizon dans Paramètres vidéo ; appuie sur la touche Fullbright pour le basculer. Horizon le désactive sur les serveurs des autres.",
   "astral_menu.setting.fullbright_gamma": "Fullbright : gamma max sur les serveurs",
-  "astral_menu.setting.fullbright_gamma.tooltip": "Quand Horizon bloque le Fullbright (serveurs distants comme Hypixel), met la luminosité vanilla au maximum à la place. Ton ancien réglage de luminosité est restauré en quittant le serveur ou en désactivant le Fullbright."
+  "astral_menu.setting.fullbright_gamma.tooltip": "Quand Horizon bloque le Fullbright (serveurs distants comme Hypixel), met la luminosité vanilla au maximum à la place. Ton ancien réglage de luminosité est restauré en quittant le serveur ou en désactivant le Fullbright.",
+  "astral_menu.setting.fullbright_boost": "Boost gamma",
+  "astral_menu.setting.fullbright_boost.tooltip": "À quel point un shader post-effet éclaircit l'image là où le jeu bloque le Fullbright (1.0 = désactivé, jusqu'à 3.0). Se cumule avec le gamma max sur les serveurs."
 }

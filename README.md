@@ -1,36 +1,34 @@
 # Astral Menu
 
-Un bundle de mods client pour Horizon, dans un seul `.hmod` — un peu comme Lunar Client ou OneClient regroupent leurs mods, mais à la sauce Horizon : Horizon n'a pas d'écran « ClickGUI » pour les mods WASM, donc chaque module a sa touche (Options > Controls) et ses réglages sur la page du mod (Options > Mods > Astral Menu), plus un petit HUD qui liste ce qui est activé.
+A bundle of client mods for Horizon in a single `.hmod` — a bit like Lunar Client or OneClient group their mods, but the Horizon way: Horizon has no ClickGUI screen for WebAssembly mods, so each module gets its own key (Options > Controls) and its own settings on the mod's page (Options > Mods > Astral Menu), plus a small HUD listing what is on.
 
-Modules actuels :
+Modules so far:
 
-- **Zoom** (porté de [Zoooom](https://github.com/Axtraa/zoooom)) : maintiens la touche (Z par défaut) pour zoomer, molette pendant le maintien pour zoomer plus ou moins (1,25x à 10x), les bras ne sont pas dessinés pendant le zoom.
-- **Fullbright** : une touche (B par défaut) pour activer/désactiver la luminosité maximale. C'est l'interrupteur natif d'Horizon (le même que dans Paramètres vidéo) : Horizon le désactive sur les serveurs des autres, le mod n'y peut rien — ton réglage est conservé et appliqué dès que tu reviens dans ton monde.
-- **HUD** : une boîte en coin d'écran qui liste les modules actifs (et le facteur de zoom en cours), déplaçable dans les 4 coins.
+- **Zoom** (ported from [Zoooom](https://github.com/Axtraa/zoooom)): hold a key (Z by default) to zoom in, turn the mouse wheel while holding it to zoom further in or out (1.25x to 10x); the arms are not drawn while zooming.
+- **Fullbright**: press a key (B by default) to toggle full brightness. This is Horizon's own switch (the same one as in Video Settings): Horizon holds it off on other people's servers, and there is nothing the mod can do about that — your setting is kept and applied as soon as you are back in a world of your own.
+- **HUD**: a small box in a corner of the screen listing the modules that are on (and the current zoom factor), movable to any corner.
 
 ## Install
 
-Copie `astral_menu.hmod` (construit par GitHub Actions, onglet Actions du repo) dans le dossier `horizon-mods/` du dossier du jeu (dans le lanceur : **Open folder** dans le menu ⋮ de l'instance), et active-le avec une ligne `mod.astral_menu:true` dans `horizon-mods.txt`. C'est un mod WebAssembly.
+Copy `astral_menu.hmod` (built by GitHub Actions, see the repo's Actions tab) into the game folder's `horizon-mods/` (in the launcher: **Open folder** in the instance's ⋮ menu), and enable it with a line `mod.astral_menu:true` in `horizon-mods.txt`. It is a WebAssembly mod. Note: it replaces Zoooom (same zoom, settings now under `astral_menu/` — your Zoooom settings are not carried over), and running both at once would fight over the Zoom key.
 
-## Réglages
+## Settings
 
-- **Touches :** Options > Controls, sous « Astral Menu ». Conservées en `key.astral_menu.…` dans `horizon-mods.txt`.
-- **Options > Mods > Astral Menu > Config :** activation de chaque module, zoom de départ (2x à 10x, défaut 4x), zoom fluide, rotation plus lente, masquer le HUD pendant le zoom, clic molette = reset, état du Fullbright, HUD on/off et son coin. Conservés dans `horizon-mods/.horizon-mod-data/astral_menu/`.
+- **Keys:** Options > Controls, under Astral Menu. Kept as `key.astral_menu.…` in `horizon-mods.txt`.
+- **Options > Mods > Astral Menu > Config:** each module on/off, starting zoom (2x to 10x, default 4x), smooth zoom, slower turning, hide the HUD while zooming, middle click resets, the Fullbright state, and the HUD on/off and its corner. Kept in `horizon-mods/.horizon-mod-data/astral_menu/`.
 
-Note : ce mod remplace Zoooom (même Zoom, nouveaux réglages sous `astral_menu/` — tes anciens réglages Zoooom ne sont pas repris, et les deux mods en même temps se marcheraient dessus pour la touche Zoom).
-
-**Multijoueur.** Certains serveurs interdisent le zoom, les HUD masqués ou d'autres fonctionnalités client, et un anticheat peut les détecter : vérifie les règles du serveur avant d'utiliser ce mod sur un serveur que tu ne gères pas.
+**Multiplayer.** Some servers disallow zoom, hidden HUDs or other client features, and an anticheat may flag them: check the server's rules before you use this mod on a server you don't run.
 
 ## Build
 
-Avec [`cargo horizon-mod`](https://github.com/horizon-rust/horizon/tree/main/docs/modding) :
+With [`cargo horizon-mod`](https://github.com/horizon-rust/horizon/tree/main/docs/modding):
 
 ```sh
-cargo test                       # la logique zoom / fullbright / HUD
+cargo test                       # the zoom / fullbright / HUD logic
 cargo horizon-mod build --wasm   # target/horizon-mod/astral_menu.hmod
 cargo horizon-mod check
 ```
 
 ## Licence
 
-MIT, voir [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE).

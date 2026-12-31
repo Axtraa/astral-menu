@@ -1,0 +1,60 @@
+name: Build mod
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust (if missing)
+        run: |
+          if ! command -v cargo >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+          fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Install cargo-horizon-mod (pinned SDK rev)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rev="a397caeaceaf33013856fcc42e439022effa5edb"
+          mkdir -p "$HOME/.cargo/bin" "$RUNNER_TEMP/tool"
+          if gh release download "checker@$rev" --repo horizon-rust/horizon-mods \
+               --pattern "cargo-horizon-mod-$rev" --dir "$RUNNER_TEMP/tool" \
+             && install -m 755 "$RUNNER_TEMP/tool/cargo-horizon-mod-$rev" "$HOME/.cargo/bin/cargo-horizon-mod"; then
+            echo "cargo-horizon-mod: prebuilt checker release"
+          else
+            echo "cargo-horizon-mod: building from source"
+            cargo install --locked --git https://github.com/horizon-rust/horizon --rev "$rev" cargo-horizon-mod
+          fi
+
+      - name: Cache Rust build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+            .horizon
+          key: ${{ runner.os }}-horizon-mod-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-horizon-mod-
+
+      - name: Build mod (Wasm)
+        run: cargo horizon-mod build --wasm
+
+      - name: Check the .hmod
+        run: cargo horizon-mod check target/horizon-mod/astral_menu.hmod
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: astral_menu.hmod
+          path: target/horizon-mod/astral_menu.hmod
+          if-no-files-found: error

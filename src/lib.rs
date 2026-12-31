@@ -1,0 +1,580 @@
+//! Astral Menu: several client mods in one Horizon mod, the way Lunar Client or OneClient bundle
+//! theirs: Zoom (ported from Zoooom) and FullBright, each with its own key in Options > Controls
+//! and its own settings on this mod's page in Options > Mods, plus a small HUD listing what is on.
+//! Settings live in `horizon-mods/.horizon-mod-data/astral_menu/`, the keys as `key.astral_menu.…`
+//! lines in `horizon-mods.txt`, and the mod itself is switched by `mod.astral_menu:true` there.
+use std::sync::Mutex;
+
+use mod_api::{
+    ClientHost, ClientTickPostEvent, ClientTickPreEvent, Corner, Flow, Hooks, KeyConflictContext,
+    KeyRegistration, MouseButtonPreEvent, MouseScrollingEvent, RegistrationContext, Registrar,
+    RenderGuiPostEvent, RenderGuiPreEvent, RenderHandEvent, SettingSpec, ZoomEvent,
+};
+
+/// The mod's id: its settings folder and its keys' lines.
+pub const ID: &str = "astral_menu";
+
+/// Every setting the player picks on the mod's page in Options > Mods, grouped by module:
+/// `zoom` switches the Zoom module off (its sub-settings only apply while it is on), `fullbright`
+/// is the FullBright module's state (the key flips it, the page shows it), `hud` and `hud_corner`
+/// place the list of what is on.
+pub fn settings() -> [SettingSpec; 9] {
+    [
+        SettingSpec::toggle("zoom", "astral_menu.setting.zoom", true)
+            .tooltip("astral_menu.setting.zoom.tooltip"),
+        SettingSpec::range(
+            "zoom_level",
+            "astral_menu.setting.zoom_level",
+            zoom::LEVEL_MIN,
+            zoom::LEVEL_MAX,
+            1.0,
+            zoom::LEVEL_DEFAULT,
+        )
+        .tooltip("astral_menu.setting.zoom_level.tooltip"),
+        SettingSpec::toggle("zoom_smooth", "astral_menu.setting.zoom_smooth", true)
+            .tooltip("astral_menu.setting.zoom_smooth.tooltip"),
+        SettingSpec::toggle("zoom_sensitivity", "astral_menu.setting.zoom_sensitivity", true)
+            .tooltip("astral_menu.setting.zoom_sensitivity.tooltip"),
+        SettingSpec::toggle("zoom_hide_hud", "astral_menu.setting.zoom_hide_hud", false)
+            .tooltip("astral_menu.setting.zoom_hide_hud.tooltip"),
+        SettingSpec::toggle("zoom_middle_reset", "astral_menu.setting.zoom_middle_reset", false)
+            .tooltip("astral_menu.setting.zoom_middle_reset.tooltip"),
+        SettingSpec::toggle("fullbright", "astral_menu.setting.fullbright", false)
+            .tooltip("astral_menu.setting.fullbright.tooltip"),
+        SettingSpec::toggle("hud", "astral_menu.setting.hud", true)
+            .tooltip("astral_menu.setting.hud.tooltip"),
+        SettingSpec::choice(
+            "hud_corner",
+            "astral_menu.setting.hud_corner",
+            hud::CORNERS.map(|(_, name)| format!("astral_menu.corner.{name}")),
+            0,
+        )
+        .tooltip("astral_menu.setting.hud_corner.tooltip"),
+    ]
+}
+
+/// Zoom, ported from Zoooom: hold the key (Z by default) to zoom in, turn the mouse wheel while
+/// holding it to zoom further in or out (1.25x to 10x); the arms are not drawn while zooming.
+mod zoom {
+    /// The zoom key's id within the mod.
+    pub const KEY: &str = "zoom";
+    pub const DEFAULT_KEY: &str = "key.keyboard.z";
+    /// The starting zoom's range, and its default.
+    pub const LEVEL_MIN: f64 = 2.0;
+    pub const LEVEL_MAX: f64 = 10.0;
+    pub const LEVEL_DEFAULT: f64 = 4.0;
+    /// The wheel's limits.
+    const MIN: f32 = 1.25;
+    const MAX: f32 = 10.0;
+    /// The middle mouse button.
+    const MIDDLE: i32 = 2;
+    /// Each wheel step multiplies the zoom by this.
+    const STEP: f32 = 1.25;
+
+    /// The settings in effect for one hold of the key.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Settings {
+        pub level: f32,
+        pub smooth: bool,
+        pub sensitivity: bool,
+        pub hide_hud: bool,
+        pub middle_reset: bool,
+    }
+
+    impl Default for Settings {
+        fn default() -> Self {
+            Self {
+                level: LEVEL_DEFAULT as f32,
+                smooth: true,
+                sensitivity: true,
+                hide_hud: false,
+                middle_reset: false,
+            }
+        }
+    }
+
+    /// The key's state: the zoom while it is held, none when it is up.
+    #[derive(Debug, Default)]
+    pub struct State {
+        held: Option<(f32, Settings)>,
+    }
+
+    /// The key as the game reads it now.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Key {
+        pub down: bool,
+        /// The settings a hold starts with, when one may start now (playing, no screen open, the
+        /// module on); none otherwise.
+        pub start: Option<Settings>,
+    }
+
+    fn starting_zoom(settings: &Settings) -> f32 {
+        settings.level.clamp(MIN, MAX)
+    }
+
+    impl State {
+        /// Whether a press would start a hold now: the key is up in this state.
+        pub fn idle(&self) -> bool {
+            self.held.is_none()
+        }
+
+        /// Follows the key: a hold starts at `key.start`'s starting zoom; letting go ends it.
+        pub fn key(&mut self, key: Key) {
+            if !key.down {
+                self.held = None;
+            } else if self.held.is_none()
+                && let Some(settings) = key.start
+            {
+                self.held = Some((starting_zoom(&settings), settings));
+            }
+        }
+
+        /// Scaled wheel steps (up is positive, fractions from a touchpad included): true when the
+        /// key is held and they zoom.
+        pub fn wheel(&mut self, steps: f32) -> bool {
+            let Some((zoom, _)) = &mut self.held else {
+                return false;
+            };
+            *zoom = (*zoom * STEP.powf(steps)).clamp(MIN, MAX);
+            true
+        }
+
+        /// A wheel event: the key as it is at this event first, so a press or release since the last
+        /// tick counts, then the wheel. True when it zooms instead of moving the hotbar.
+        pub fn scroll(&mut self, key: Key, steps: f32) -> bool {
+            self.key(key);
+            self.wheel(steps)
+        }
+
+        /// A press of the middle button: back to the starting zoom, when the key is held and the
+        /// player turned this on. True when it does that instead of picking a block.
+        pub fn middle(&mut self) -> bool {
+            match &mut self.held {
+                Some((zoom, settings)) if settings.middle_reset => {
+                    *zoom = starting_zoom(settings);
+                    true
+                }
+                _ => false,
+            }
+        }
+
+        /// Whether the HUD is away: only while the key is held, and only if the player turned it on.
+        pub fn hides_hud(&self) -> bool {
+            self.held.is_some_and(|(_, settings)| settings.hide_hud)
+        }
+
+        /// Whether the first-person arms/hands are away: always while the key is held, so they
+        /// don't fill the zoomed view (the held item goes with the hand it is in).
+        pub fn hides_hands(&self) -> bool {
+            self.held.is_some()
+        }
+
+        /// The zoom in effect, none when the key is up.
+        pub fn view(&self) -> Option<mod_api::Zoom> {
+            let (factor, settings) = self.held?;
+            Some(mod_api::Zoom {
+                factor,
+                smooth: settings.smooth,
+                turn: if settings.sensitivity { 1.0 / factor } else { 1.0 },
+            })
+        }
+    }
+
+    /// The middle mouse button's index, for the hook that reads it.
+    pub const MIDDLE_BUTTON: i32 = MIDDLE;
+}
+
+/// FullBright: Horizon's own switch (`ClientHost::fullbright` / `set_fullbright`), held off by
+/// the game on other people's servers. This module keeps the game's switch and this mod's
+/// `fullbright` setting on the same value, whichever of the two the player flips: the key
+/// (B by default) and the settings page write the setting, each tick applies it to the game.
+mod fullbright {
+    /// The toggle key's id within the mod, and its default.
+    pub const KEY: &str = "fullbright";
+    pub const DEFAULT_KEY: &str = "key.keyboard.b";
+    /// The setting that holds the module's state.
+    pub const SETTING: &str = "fullbright";
+
+    /// Whether this tick's key reading is a fresh press: a click landed and the key was not
+    /// already down (holding it, or the keyboard's repeats of a held key, toggles once).
+    pub fn pressed(clicked: bool, was_down: bool) -> bool {
+        clicked && !was_down
+    }
+
+    /// What this module last got the game to take, so a value already in effect is not set again
+    /// every tick, and a refusal (the game holding FullBright off on another's server) is retried
+    /// until it takes.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Sync {
+        applied: Option<bool>,
+    }
+
+    impl Sync {
+        /// The value to set on the game, when what is wanted is not what was last taken.
+        pub fn next(&self, wanted: bool) -> Option<bool> {
+            (self.applied != Some(wanted)).then_some(wanted)
+        }
+
+        /// Records whether setting `on` took.
+        pub fn settled(&mut self, on: bool, ok: bool) {
+            if ok {
+                self.applied = Some(on);
+            }
+        }
+
+        /// The value to set when the mod is turned off: off, but only when this module turned it
+        /// on (the player may have switched the game's own FullBright on themselves).
+        pub fn release(&self) -> Option<bool> {
+            (self.applied == Some(true)).then_some(false)
+        }
+    }
+}
+
+/// The HUD box listing what is on, in a corner of the screen.
+mod hud {
+    use mod_api::Corner;
+
+    /// Translucent black box (`0x78000000`), opaque white text, light yellow for FullBright.
+    pub const BACKGROUND: u32 = 0x7800_0000;
+    pub const INK: u32 = 0xFFFF_FFFF;
+    pub const ACCENT: u32 = 0xFFFF_E082;
+    /// A line's height and the box's padding, in GUI pixels.
+    pub const LINE: f32 = 11.0;
+    pub const PADDING: f32 = 2.0;
+    /// The corners in the order of the `hud_corner` setting's options.
+    pub const CORNERS: [(Corner, &str); 4] = [
+        (Corner::TopLeft, "top_left"),
+        (Corner::TopRight, "top_right"),
+        (Corner::BottomLeft, "bottom_left"),
+        (Corner::BottomRight, "bottom_right"),
+    ];
+
+    /// The box around lines whose widest is `width` GUI pixels: `[w, h]`.
+    pub fn box_size(width: f32, lines: usize) -> [f32; 2] {
+        [width + 2.0 * PADDING, lines as f32 * LINE + 2.0 * PADDING]
+    }
+
+    /// What the box says: the modules that are on, Zoom with its factor while the key is held.
+    /// Text is drawn later, in English like the other mods' HUDs; the names are the modules'.
+    pub fn lines(
+        zoom_on: bool,
+        zoom_factor: Option<f32>,
+        fullbright_on: bool,
+    ) -> Vec<(String, u32)> {
+        let mut lines = Vec::new();
+        if zoom_on {
+            let text = match zoom_factor {
+                Some(factor) => format!("Zoom x{factor:.1}"),
+                None => "Zoom".to_owned(),
+            };
+            lines.push((text, INK));
+        }
+        if fullbright_on {
+            lines.push(("FullBright".to_owned(), ACCENT));
+        }
+        lines
+    }
+}
+
+#[derive(Default)]
+struct State {
+    zoom: zoom::State,
+    /// Whether the FullBright key was down last tick (see `fullbright::pressed`).
+    fb_down: bool,
+    /// What the FullBright module last got the game to take.
+    fb_sync: fullbright::Sync,
+}
+
+#[derive(Default)]
+struct Menu {
+    // Never held across a host call: a host call can fire another of this mod's hooks.
+    state: Mutex<State>,
+}
+
+impl Menu {
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Reads the zoom key, and the settings only when a hold may start.
+    fn read_zoom_key(&self, host: &dyn ClientHost) -> zoom::Key {
+        let down = host.is_down(ID, zoom::KEY);
+        // Its own statement: the lock is let go before the host calls below.
+        let idle = self.state().zoom.idle();
+        let start = (down
+            && idle
+            && host.playing()
+            && host.on(ID)
+            && host.setting_bool("zoom").unwrap_or(true))
+        .then(|| zoom::Settings {
+            level: host.setting_f64("zoom_level").unwrap_or(zoom::LEVEL_DEFAULT) as f32,
+            smooth: host.setting_bool("zoom_smooth").unwrap_or(true),
+            sensitivity: host.setting_bool("zoom_sensitivity").unwrap_or(true),
+            hide_hud: host.setting_bool("zoom_hide_hud").unwrap_or(false),
+            middle_reset: host.setting_bool("zoom_middle_reset").unwrap_or(false),
+        });
+        zoom::Key { down, start }
+    }
+
+    fn follow_zoom_key(&self, host: &dyn ClientHost) {
+        let key = self.read_zoom_key(host);
+        self.state().zoom.key(key);
+    }
+
+    /// One tick of the FullBright module: the toggle key flips the setting, then the setting is
+    /// applied to the game's own FullBright switch. Needs `&mut` for both host calls.
+    fn tick_fullbright(&self, host: &mut dyn ClientHost) {
+        if !host.on(ID) {
+            // The mod is off: this module's FullBright goes off, as soon as it may.
+            if let Some(off) = self.state().fb_sync.release() {
+                let ok = host.set_fullbright(off);
+                self.state().fb_sync.settled(off, ok);
+            }
+            self.state().fb_down = false;
+            return;
+        }
+        // The keyboard's repeats of a held key are clicks too.
+        let mut clicked = false;
+        while host.consume_click(ID, fullbright::KEY) {
+            clicked = true;
+        }
+        let down = host.is_down(ID, fullbright::KEY);
+        let was_down = self.state().fb_down;
+        if fullbright::pressed(clicked, was_down) && host.playing() {
+            let on = !host.setting_bool(fullbright::SETTING).unwrap_or(false);
+            host.set_setting(ID, fullbright::SETTING, if on { "true" } else { "false" });
+        }
+        self.state().fb_down = down;
+        let wanted = host.setting_bool(fullbright::SETTING).unwrap_or(false);
+        if let Some(on) = self.state().fb_sync.next(wanted) {
+            let ok = host.set_fullbright(on);
+            self.state().fb_sync.settled(on, ok);
+        }
+    }
+}
+
+#[mod_api::horizon_mod]
+impl Hooks for Menu {
+    fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+        r.register_key_mapping(
+            KeyRegistration::new(zoom::KEY, zoom::DEFAULT_KEY)
+                .label("key.astral_menu.zoom")
+                .category("astral_menu.key.category")
+                .context(KeyConflictContext::InGame),
+        );
+        r.register_key_mapping(
+            KeyRegistration::new(fullbright::KEY, fullbright::DEFAULT_KEY)
+                .label("key.astral_menu.fullbright")
+                .category("astral_menu.key.category")
+                .context(KeyConflictContext::InGame),
+        );
+        for setting in settings() {
+            // Only a malformed spec is refused, and the tests check every spec.
+            let _ = r.register_setting(setting);
+        }
+    }
+
+    fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
+        self.tick_fullbright(host);
+    }
+
+    // The zoom hook is asked only while playing; the tick also sees a release behind a screen.
+    fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
+        self.follow_zoom_key(host);
+    }
+
+    fn zoom(&self, host: &dyn ClientHost, _: &mut ZoomEvent) -> Option<mod_api::Zoom> {
+        self.follow_zoom_key(host);
+        self.state().zoom.view()
+    }
+
+    /// While the zoom key is held, the wheel zooms instead of moving the hotbar.
+    fn mouse_scrolling(&self, host: &mut dyn ClientHost, event: &mut MouseScrollingEvent) -> Flow {
+        let key = self.read_zoom_key(host);
+        if self.state().zoom.scroll(key, event.scroll[1] as f32) {
+            Flow::Cancel
+        } else {
+            Flow::Continue
+        }
+    }
+
+    fn mouse_button_pre(&self, host: &mut dyn ClientHost, event: &mut MouseButtonPreEvent) -> Flow {
+        if i32::from(event.button) != zoom::MIDDLE_BUTTON {
+            return Flow::Continue;
+        }
+        let key = self.read_zoom_key(host);
+        let mut state = self.state();
+        state.zoom.key(key);
+        if state.zoom.middle() { Flow::Cancel } else { Flow::Continue }
+    }
+
+    fn render_gui_pre(&self, _: &dyn ClientHost, _: &mut RenderGuiPreEvent) -> Flow {
+        if self.state().zoom.hides_hud() { Flow::Cancel } else { Flow::Continue }
+    }
+
+    /// While the zoom key is held, the first-person arms/hands are not drawn.
+    fn render_hand(&self, host: &dyn ClientHost, _: &mut RenderHandEvent<'_, '_>) -> Flow {
+        self.follow_zoom_key(host);
+        if self.state().zoom.hides_hands() { Flow::Cancel } else { Flow::Continue }
+    }
+
+    /// The box of what is on, in its corner; nothing when the HUD is off or nothing is on.
+    fn render_gui_post(&self, host: &dyn ClientHost, event: &mut RenderGuiPostEvent<'_>) {
+        if !host.on(ID) || !host.setting_bool("hud").unwrap_or(true) {
+            return;
+        }
+        let zoom_on = host.setting_bool("zoom").unwrap_or(true);
+        let factor = self.state().zoom.view().map(|z| z.factor);
+        let lines = hud::lines(zoom_on, factor, host.fullbright());
+        if lines.is_empty() {
+            return;
+        }
+        let corner = hud::CORNERS[host
+            .setting_choice("hud_corner")
+            .map_or(0, |i| i as usize)
+            .min(hud::CORNERS.len() - 1)]
+        .0;
+        if !host.native_corner_shown(corner) {
+            return;
+        }
+        let draw = &mut *event.draw;
+        let widest = lines.iter().map(|(text, _)| draw.text_width(text)).fold(0.0, f32::max);
+        let [w, h] = hud::box_size(widest, lines.len());
+        let (x, y) = event.corners.place(corner, w, h);
+        draw.fill([x, y, w, h], hud::BACKGROUND);
+        for (i, (text, color)) in lines.iter().enumerate() {
+            draw.text(
+                text,
+                [x + hud::PADDING, y + hud::PADDING + i as f32 * hud::LINE],
+                *color,
+                true,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_setting_is_one_the_game_takes() {
+        for setting in settings() {
+            assert_eq!(setting.check(), Ok(()), "{}", setting.key);
+        }
+    }
+
+    /// The zoom key down while playing, a hold starting at `level`.
+    fn press(level: f32) -> zoom::Key {
+        zoom::Key {
+            down: true,
+            start: Some(zoom::Settings {
+                level,
+                ..zoom::Settings::default()
+            }),
+        }
+    }
+    /// The zoom key down where no hold may start (a screen open).
+    const BEHIND_SCREEN: zoom::Key = zoom::Key {
+        down: true,
+        start: None,
+    };
+    const UP: zoom::Key = zoom::Key { down: false, start: None };
+
+    fn factor(s: &zoom::State) -> Option<f32> {
+        s.view().map(|z| z.factor)
+    }
+
+    #[test]
+    fn zoom_holds_zooms_with_the_wheel_and_lets_go() {
+        let mut s = zoom::State::default();
+        s.key(BEHIND_SCREEN);
+        assert_eq!(s.view(), None, "not while a screen is open");
+        assert!(!s.wheel(1.0));
+        s.key(press(4.0));
+        assert_eq!(
+            s.view(),
+            Some(mod_api::Zoom {
+                factor: 4.0,
+                smooth: true,
+                turn: 0.25
+            })
+        );
+        assert!(s.wheel(1.0));
+        assert_eq!(factor(&s), Some(5.0));
+        assert!(s.wheel(40.0));
+        assert_eq!(factor(&s), Some(10.0));
+        assert!(s.wheel(-40.0));
+        assert_eq!(factor(&s), Some(1.25));
+        // Held on: the hold keeps its zoom, not the starting one.
+        s.key(press(8.0));
+        assert_eq!(factor(&s), Some(1.25));
+        s.key(UP);
+        assert_eq!(s.view(), None);
+        assert!(!s.wheel(1.0));
+    }
+
+    #[test]
+    fn zoom_hands_are_away_only_while_held() {
+        let mut s = zoom::State::default();
+        assert!(!s.hides_hands());
+        s.key(press(4.0));
+        assert!(s.hides_hands());
+        let mut s2 = zoom::State::default();
+        s2.key(BEHIND_SCREEN);
+        assert!(!s2.hides_hands());
+        s.key(UP);
+        assert!(!s.hides_hands());
+    }
+
+    #[test]
+    fn a_fresh_press_toggles_once() {
+        assert!(fullbright::pressed(true, false));
+        assert!(!fullbright::pressed(true, true), "held: the repeats are not new presses");
+        assert!(!fullbright::pressed(false, false));
+        assert!(!fullbright::pressed(false, true));
+    }
+
+    #[test]
+    fn fullbright_applies_what_is_wanted_once_and_retries_a_refusal() {
+        let mut sync = fullbright::Sync::default();
+        // Wanted on, refused (held off on another's server): asked again next tick.
+        assert_eq!(sync.next(true), Some(true));
+        sync.settled(true, false);
+        assert_eq!(sync.next(true), Some(true));
+        // Taken: not set again until the wanted value changes.
+        sync.settled(true, true);
+        assert_eq!(sync.next(true), None);
+        assert_eq!(sync.next(false), Some(false));
+        sync.settled(false, true);
+        assert_eq!(sync.next(false), None);
+    }
+
+    #[test]
+    fn fullbright_releases_only_what_it_turned_on() {
+        let mut sync = fullbright::Sync::default();
+        assert_eq!(sync.release(), None, "never applied: nothing of ours to undo");
+        sync.settled(true, true);
+        assert_eq!(sync.release(), Some(false));
+        sync.settled(false, true);
+        assert_eq!(sync.release(), None);
+    }
+
+    #[test]
+    fn the_hud_lists_what_is_on() {
+        assert!(hud::lines(false, None, false).is_empty());
+        assert_eq!(
+            hud::lines(true, None, true),
+            vec![
+                ("Zoom".to_owned(), hud::INK),
+                ("FullBright".to_owned(), hud::ACCENT)
+            ]
+        );
+        assert_eq!(
+            hud::lines(true, Some(5.0), false),
+            vec![("Zoom x5.0".to_owned(), hud::INK)]
+        );
+        assert_eq!(hud::box_size(30.0, 1), [34.0, 15.0]);
+        assert_eq!(hud::box_size(30.0, 2), [34.0, 26.0]);
+    }
+}

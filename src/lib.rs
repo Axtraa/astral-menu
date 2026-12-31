@@ -497,7 +497,11 @@ impl Menu {
     fn tick_fullbright(&self, host: &mut dyn ClientHost) {
         if !host.on(ID) {
             // The mod is off: this module's FullBright goes off, as soon as it may.
-            if let Some(off) = self.state().fb_sync.release() {
+            // Read under the lock, apply outside it: the lock is never held across a host
+            // call, and never taken again while a guard from a condition is still alive
+            // (the wasm mutex refuses recursive acquisition and stops the mod).
+            let release = self.state().fb_sync.release();
+            if let Some(off) = release {
                 let ok = host.set_fullbright(off);
                 self.state().fb_sync.settled(off, ok);
             }
@@ -506,7 +510,8 @@ impl Menu {
         }
         // A value asked for where only `&dyn` was held (ClickGUI click, settings page): apply
         // it now, directly, rather than trusting a re-read of the setting this tick.
-        if let Some(on) = self.state().fb_pending.take() {
+        let pending = self.state().fb_pending.take();
+        if let Some(on) = pending {
             let ok = host.set_fullbright(on);
             self.state().fb_sync.settled(on, ok);
         }
@@ -527,7 +532,8 @@ impl Menu {
         }
         self.state().fb_down = down;
         let wanted = host.setting_bool(fullbright::SETTING).unwrap_or(false);
-        if let Some(on) = self.state().fb_sync.next(wanted) {
+        let next = self.state().fb_sync.next(wanted);
+        if let Some(on) = next {
             let ok = host.set_fullbright(on);
             self.state().fb_sync.settled(on, ok);
         }
@@ -536,7 +542,11 @@ impl Menu {
     /// One tick of the menu key: a fresh press opens our screen, pressed again while it is open
     /// it closes (Escape closes it too, by the game). The reading is by edge, like the zoom key's.
     fn tick_menu_key(&self, host: &mut dyn ClientHost) {
-        if std::mem::take(&mut self.state().menu_close) && host.mod_screen() == Some(ID) {
+        let close = self.state().menu_close;
+        if close {
+            self.state().menu_close = false;
+        }
+        if close && host.mod_screen() == Some(ID) {
             host.mod_screen_close(ID);
         }
         let down = host.is_down(ID, menu::KEY);

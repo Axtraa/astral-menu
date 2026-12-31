@@ -25,7 +25,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          rev="a397caeaceaf33013856fcc42e439022effa5edb"
+          rev="b7fad5b4222906033b3a3621924169e9256b1eee"
           mkdir -p "$HOME/.cargo/bin" "$RUNNER_TEMP/tool"
           if gh release download "checker@$rev" --repo horizon-rust/horizon-mods \
                --pattern "cargo-horizon-mod-$rev" --dir "$RUNNER_TEMP/tool" \

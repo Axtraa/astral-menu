@@ -58,3 +58,6 @@ jobs:
           name: astral_menu.hmod
           path: target/horizon-mod/astral_menu.hmod
           if-no-files-found: error
+
+      - name: Test the logic
+        run: cargo test

@@ -1,6 +1,6 @@
 # Astral Menu
 
-A bundle of client mods for Horizon in a single `.hmod` — a bit like Lunar Client or OneClient group their mods, but the Horizon way: Horizon has no ClickGUI screen for WebAssembly mods, so each module gets its own key (Options > Controls) and its own settings on the mod's page (Options > Mods > Astral Menu), plus a small HUD listing what is on.
+A bundle of client mods for Horizon in a single `.hmod` — a bit like Lunar Client or OneClient group their mods: press the menu key (Right Shift by default) for a clickable ClickGUI panel over the world, each module also gets its own key (Options > Controls) and its settings on the mod's page (Options > Mods > Astral Menu, grouped in sections per module), plus a small HUD listing what is on.
 
 Modules so far:
 
@@ -14,6 +14,7 @@ Copy `astral_menu.hmod` (built by GitHub Actions, see the repo's Actions tab) in
 
 ## Settings
 
+- **Menu:** Right Shift opens the ClickGUI (click a row to flip it, `‹`/`›` on the zoom row to step it, click outside or press Right Shift/Esc to close). The panel and the settings page write the same settings.
 - **Keys:** Options > Controls, under Astral Menu. Kept as `key.astral_menu.…` in `horizon-mods.txt`.
 - **Options > Mods > Astral Menu > Config:** each module on/off, starting zoom (2x to 10x, default 4x), smooth zoom, slower turning, hide the HUD while zooming, middle click resets, the Fullbright state, and the HUD on/off and its corner. Kept in `horizon-mods/.horizon-mod-data/astral_menu/`.
 

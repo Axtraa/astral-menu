@@ -1,7 +1,11 @@
 {
   "key.astral_menu.zoom": "Zoom (maintenir)",
   "key.astral_menu.fullbright": "Basculer le Fullbright",
+  "key.astral_menu.menu": "Ouvrir le menu",
   "astral_menu.key.category": "Astral Menu",
+  "astral_menu.category.zoom": "Zoom",
+  "astral_menu.category.fullbright": "Fullbright",
+  "astral_menu.category.hud": "HUD",
   "astral_menu.setting.zoom": "Module Zoom",
   "astral_menu.setting.zoom.tooltip": "Maintiens la touche Zoom pour zoomer ; tourne la molette pendant que tu la maintiens pour zoomer plus ou moins (1,25x à 10x).",
   "astral_menu.setting.zoom_level": "Zoom : zoom de départ",

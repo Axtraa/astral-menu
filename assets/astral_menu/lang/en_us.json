@@ -5,7 +5,6 @@
   "astral_menu.key.category": "Astral Menu",
   "astral_menu.category.zoom": "Zoom",
   "astral_menu.category.fullbright": "Fullbright",
-  "astral_menu.category.hud": "HUD",
   "astral_menu.setting.zoom": "Zoom module",
   "astral_menu.setting.zoom.tooltip": "Hold the Zoom key to zoom in; turn the mouse wheel while holding it to zoom further (1.25x to 10x).",
   "astral_menu.setting.zoom_level": "Zoom: starting zoom",
@@ -19,13 +18,5 @@
   "astral_menu.setting.zoom_middle_reset": "Zoom: middle click resets",
   "astral_menu.setting.zoom_middle_reset.tooltip": "While you hold the Zoom key, the middle mouse button goes back to the starting zoom instead of picking a block.",
   "astral_menu.setting.fullbright": "Fullbright",
-  "astral_menu.setting.fullbright.tooltip": "Draws the world at full light. The same switch as Horizon's own Fullbright in Video Settings; press the Fullbright key to flip it. Horizon keeps it off on other people's servers.",
-  "astral_menu.setting.hud": "HUD: show active modules",
-  "astral_menu.setting.hud.tooltip": "Lists the modules that are on in a corner of the screen, like Lunar Client's HUD.",
-  "astral_menu.setting.hud_corner": "HUD: corner",
-  "astral_menu.setting.hud_corner.tooltip": "Which corner of the screen the HUD box goes in.",
-  "astral_menu.corner.top_left": "Top left",
-  "astral_menu.corner.top_right": "Top right",
-  "astral_menu.corner.bottom_left": "Bottom left",
-  "astral_menu.corner.bottom_right": "Bottom right"
+  "astral_menu.setting.fullbright.tooltip": "Draws the world at full light. The same switch as Horizon's own Fullbright in Video Settings; press the Fullbright key to flip it. Horizon keeps it off on other people's servers."
 }

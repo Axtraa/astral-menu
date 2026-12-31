@@ -1,7 +1,7 @@
 id = "astral_menu"
 name = "Astral Menu"
-version = "0.1.0"
-description = "A small bundle of client mods in one: hold a key to zoom (mouse wheel to zoom more), press a key to toggle FullBright, and an HUD that lists what is on. All settings on the mod's page in Options > Mods, all keys in Options > Controls."
+version = "0.2.0"
+description = "A small bundle of client mods in one: hold a key to zoom (mouse wheel to zoom more), press a key to toggle FullBright. Right Shift opens a OneClient-style menu (module cards, then each module's settings). All settings on the mod's page in Options > Mods, all keys in Options > Controls."
 authors = ["Axtraa"]
 license = "MIT"
 api = "0.2"

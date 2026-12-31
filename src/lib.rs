@@ -1,9 +1,11 @@
 //! Astral Menu: several client mods in one Horizon mod, the way Lunar Client or OneClient bundle
 //! theirs: Zoom (ported from Zoooom) and FullBright, each with its own key in Options > Controls
-//! and its own settings on this mod's page in Options > Mods, plus a small HUD listing what is on.
-//! The menu key (Right Shift by default) opens this mod's own screen (`mod_screen_open`): a
-//! clickable panel over the world, drawn in `screen_render_post`, whose rows flip the same
-//! settings the Options > Mods page shows, grouped in sections there.
+//! and its own settings on this mod's page in Options > Mods. The menu key (Right Shift by
+//! default) opens this mod's own screen (`mod_screen_open`): a OneClient-shaped panel over the
+//! world (sidebar, module cards, one detail page per module), drawn in `screen_render_post`,
+//! whose rows flip the same settings the Options > Mods page shows, grouped in sections there.
+//! There is deliberately no status HUD listing the modules: a future real HUD module (FPS,
+//! coordinates…) will draw in a corner instead, and only then.
 //! Settings live in `horizon-mods/.horizon-mod-data/astral_menu/`, the keys as `key.astral_menu.…`
 //! lines in `horizon-mods.txt`, and the mod itself is switched by `mod.astral_menu:true` there.
 use std::sync::Mutex;
@@ -11,7 +13,7 @@ use std::sync::Mutex;
 use mod_api::{
     ClientHost, ClientTickPostEvent, ClientTickPreEvent, Flow, Hooks, KeyConflictContext,
     KeyRegistration, MouseButtonPreEvent, MouseScrollingEvent, RegistrationContext, Registrar,
-    RenderGuiPostEvent, RenderGuiPreEvent, RenderHandEvent, ScreenMouseButtonPressedPreEvent,
+    RenderGuiPreEvent, RenderHandEvent, ScreenMouseButtonPressedPreEvent,
     ScreenRenderPostEvent, SettingChangedEvent, SettingSpec, SettingValue, ZoomEvent,
 };
 
@@ -20,9 +22,8 @@ pub const ID: &str = "astral_menu";
 
 /// Every setting the player picks on the mod's page in Options > Mods, grouped by module:
 /// `zoom` switches the Zoom module off (its sub-settings only apply while it is on), `fullbright`
-/// is the FullBright module's state (the key flips it, the page shows it), `hud` and `hud_corner`
-/// place the list of what is on.
-pub fn settings() -> [SettingSpec; 9] {
+/// is the FullBright module's state (the key flips it, the page shows it).
+pub fn settings() -> [SettingSpec; 7] {
     [
         SettingSpec::toggle("zoom", "astral_menu.setting.zoom", true)
             .tooltip("astral_menu.setting.zoom.tooltip"),
@@ -45,15 +46,6 @@ pub fn settings() -> [SettingSpec; 9] {
             .tooltip("astral_menu.setting.zoom_middle_reset.tooltip"),
         SettingSpec::toggle("fullbright", "astral_menu.setting.fullbright", false)
             .tooltip("astral_menu.setting.fullbright.tooltip"),
-        SettingSpec::toggle("hud", "astral_menu.setting.hud", true)
-            .tooltip("astral_menu.setting.hud.tooltip"),
-        SettingSpec::choice(
-            "hud_corner",
-            "astral_menu.setting.hud_corner",
-            hud::CORNERS.map(|(_, name)| format!("astral_menu.corner.{name}")),
-            0,
-        )
-        .tooltip("astral_menu.setting.hud_corner.tooltip"),
     ]
 }
 
@@ -234,55 +226,10 @@ mod fullbright {
     }
 }
 
-/// The HUD box listing what is on, in a corner of the screen.
-mod hud {
-    use mod_api::Corner;
-
-    /// Translucent black box (`0x78000000`), opaque white text, light yellow for FullBright.
-    pub const BACKGROUND: u32 = 0x7800_0000;
-    pub const INK: u32 = 0xFFFF_FFFF;
-    pub const ACCENT: u32 = 0xFFFF_E082;
-    /// A line's height and the box's padding, in GUI pixels.
-    pub const LINE: f32 = 11.0;
-    pub const PADDING: f32 = 2.0;
-    /// The corners in the order of the `hud_corner` setting's options.
-    pub const CORNERS: [(Corner, &str); 4] = [
-        (Corner::TopLeft, "top_left"),
-        (Corner::TopRight, "top_right"),
-        (Corner::BottomLeft, "bottom_left"),
-        (Corner::BottomRight, "bottom_right"),
-    ];
-
-    /// The box around lines whose widest is `width` GUI pixels: `[w, h]`.
-    pub fn box_size(width: f32, lines: usize) -> [f32; 2] {
-        [width + 2.0 * PADDING, lines as f32 * LINE + 2.0 * PADDING]
-    }
-
-    /// What the box says: the modules that are on, Zoom with its factor while the key is held.
-    /// Text is drawn later, in English like the other mods' HUDs; the names are the modules'.
-    pub fn lines(
-        zoom_on: bool,
-        zoom_factor: Option<f32>,
-        fullbright_on: bool,
-    ) -> Vec<(String, u32)> {
-        let mut lines = Vec::new();
-        if zoom_on {
-            let text = match zoom_factor {
-                Some(factor) => format!("Zoom x{factor:.1}"),
-                None => "Zoom".to_owned(),
-            };
-            lines.push((text, INK));
-        }
-        if fullbright_on {
-            lines.push(("FullBright".to_owned(), ACCENT));
-        }
-        lines
-    }
-}
-
-/// The ClickGUI: this mod's own screen (`mod_screen_open`), a panel of clickable rows over the
-/// world. The layout is a pure function of the screen's rect and the settings' values, so the
-/// drawing and the click handling agree on every rect; rows appear only while their module does.
+/// The ClickGUI (OneClient-shaped): this mod's own screen (`mod_screen_open`) — a dark panel
+/// with a sidebar (title, nav), a grid of module cards with category pills on the Mods page,
+/// and a detail page per module holding its settings rows. Layouts are pure functions of the
+/// panel rect, the view and filter, and the settings' values, so drawing and clicks agree.
 mod menu {
     use mod_api::ClientHost;
 
@@ -290,31 +237,88 @@ mod menu {
     pub const KEY: &str = "menu";
     pub const DEFAULT_KEY: &str = "key.keyboard.right.shift";
 
-    /// Panel colours (ARGB): dark blue-grey panel, lighter header, green ON / grey OFF.
-    pub const BACKGROUND: u32 = 0xE612_1418;
-    pub const HEADER: u32 = 0xFF2A_2F3A;
-    pub const HOVER: u32 = 0x33FF_FFFF;
+    /// Colours (ARGB), OneClient's dark blues: panel, sidebar, card gradient, accent.
+    pub const PANEL: u32 = 0xFF1B_1F26;
+    pub const SIDEBAR: u32 = 0xFF14_171C;
+    pub const CARD_TOP: u32 = 0xFF26_2C38;
+    pub const CARD_BOTTOM: u32 = 0xFF1A_1F28;
+    pub const ACCENT: u32 = 0xFF3B_6BFF;
+    pub const PILL_OFF: u32 = 0xFF26_2C38;
+    pub const BAR_OFF: u32 = 0xFF2A_2F3A;
+    pub const HOVER: u32 = 0x22FF_FFFF;
     pub const INK: u32 = 0xFFFF_FFFF;
+    pub const DIM: u32 = 0xFF9A_A0A6;
     pub const ON: u32 = 0xFF7C_FC9A;
     pub const OFF: u32 = 0xFF9A_A0A6;
-    /// The panel's width, and its rows' heights and padding, in GUI pixels.
-    pub const PANEL_W: f32 = 210.0;
-    pub const TITLE_H: f32 = 20.0;
-    pub const HEADER_H: f32 = 15.0;
-    pub const ROW_H: f32 = 16.0;
-    pub const FOOTER_H: f32 = 15.0;
-    pub const PAD: f32 = 6.0;
+    /// The panel's size, sidebar width, padding and a detail row's height, in GUI pixels.
+    pub const PANEL_W: f32 = 460.0;
+    pub const PANEL_H: f32 = 272.0;
+    pub const SIDEBAR_W: f32 = 104.0;
+    pub const PAD: f32 = 12.0;
+    pub const ROW_H: f32 = 18.0;
+    /// The cards' size and gap, in GUI pixels.
+    pub const CARD_W: f32 = 118.0;
+    pub const CARD_H: f32 = 92.0;
+    pub const GAP: f32 = 10.0;
     /// The left mouse button's GLFW index.
     pub const LEFT: i32 = 0;
+
+    /// A module of the bundle, as the grid and the detail pages show it.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub enum Module {
+        /// Zoom: hold a key, wheel to zoom more.
+        #[default]
+        Zoom,
+        /// Fullbright: Horizon's own switch, toggled by key.
+        Fullbright,
+    }
+
+    impl Module {
+        pub fn label(self) -> &'static str {
+            match self {
+                Module::Zoom => "Zoom",
+                Module::Fullbright => "Fullbright",
+            }
+        }
+
+        /// The card's big glyph, drawn scaled in the card's icon area.
+        pub fn glyph(self) -> &'static str {
+            match self {
+                Module::Zoom => "Z",
+                Module::Fullbright => "FB",
+            }
+        }
+
+        /// The card's one-line description under the glyph.
+        pub fn blurb(self) -> &'static str {
+            match self {
+                Module::Zoom => "Hold to zoom, wheel for more",
+                Module::Fullbright => "Max brightness, toggled by key",
+            }
+        }
+    }
+
+    /// Every module, in grid order.
+    pub const MODULES: [Module; 2] = [Module::Zoom, Module::Fullbright];
+
+    /// Where the panel is: the Mods grid, or one module's detail page.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub enum View {
+        #[default]
+        Grid,
+        Detail(Module),
+    }
 
     /// The settings' values a panel is laid out from: read fresh for the drawing and for a click.
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Values {
         pub zoom: bool,
         pub zoom_level: f64,
+        pub zoom_smooth: bool,
+        pub zoom_sensitivity: bool,
+        pub zoom_hide_hud: bool,
+        pub zoom_middle_reset: bool,
         pub fullbright: bool,
-        pub hud: bool,
-        pub hud_corner: usize,
     }
 
     impl Values {
@@ -325,12 +329,11 @@ mod menu {
                     .setting_f64("zoom_level")
                     .unwrap_or(super::zoom::LEVEL_DEFAULT)
                     .clamp(super::zoom::LEVEL_MIN, super::zoom::LEVEL_MAX),
+                zoom_smooth: host.setting_bool("zoom_smooth").unwrap_or(true),
+                zoom_sensitivity: host.setting_bool("zoom_sensitivity").unwrap_or(true),
+                zoom_hide_hud: host.setting_bool("zoom_hide_hud").unwrap_or(false),
+                zoom_middle_reset: host.setting_bool("zoom_middle_reset").unwrap_or(false),
                 fullbright: host.setting_bool("fullbright").unwrap_or(false),
-                hud: host.setting_bool("hud").unwrap_or(true),
-                hud_corner: host
-                    .setting_choice("hud_corner")
-                    .map_or(0, |i| i as usize)
-                    .min(super::hud::CORNERS.len() - 1),
             }
         }
 
@@ -338,32 +341,63 @@ mod menu {
         pub fn toggle(&self, key: &str) -> bool {
             match key {
                 "zoom" => self.zoom,
+                "zoom_smooth" => self.zoom_smooth,
+                "zoom_sensitivity" => self.zoom_sensitivity,
+                "zoom_hide_hud" => self.zoom_hide_hud,
+                "zoom_middle_reset" => self.zoom_middle_reset,
                 "fullbright" => self.fullbright,
-                "hud" => self.hud,
                 _ => false,
+            }
+        }
+
+        /// Whether module `module` is on (its card's name bar is accent-coloured then).
+        pub fn enabled(&self, module: Module) -> bool {
+            match module {
+                Module::Zoom => self.zoom,
+                Module::Fullbright => self.fullbright,
             }
         }
     }
 
-    /// What a click on a row does.
+    /// What a click on a detail row does.
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub enum Action {
-        /// A section heading: draws, never acts.
-        Header,
         /// Flips the named toggle setting.
         Toggle(&'static str),
         /// Steps the named range setting: the row's left third steps down, its right third up.
         Range(&'static str),
-        /// Advances the named choice setting to its next option.
-        Cycle(&'static str),
     }
 
-    /// One drawn row and the rect a click must land in.
+    /// One drawn detail row and the rect a click must land in.
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct Row {
         pub rect: [f32; 4],
         pub action: Action,
         pub label: &'static str,
+    }
+
+    /// What a click on the panel's chrome (anything but a detail row) does.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub enum ZoneKind {
+        /// A module card: open its detail page.
+        Card(Module),
+        /// A category pill: show only its modules (0 all, 1 Zoom, 2 Fullbright).
+        Pill(usize),
+        /// The detail page's back link: to the grid.
+        Back,
+        /// The × at the panel's top right: close the screen next tick.
+        Close,
+        /// The sidebar's Settings: open the mod's page in Options > Mods (next tick).
+        OpenSettings,
+        /// The sidebar's Mods: back to the grid.
+        NavMods,
+    }
+
+    /// A clickable rect of the panel's chrome.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct Zone {
+        pub rect: [f32; 4],
+        pub kind: ZoneKind,
     }
 
     /// Whether `point` ([x, y] GUI pixels) is inside `rect` ([x, y, w, h]).
@@ -374,47 +408,150 @@ mod menu {
             && point[1] < rect[1] + rect[3]
     }
 
-    /// The rows under the title, top to bottom, for these `values`: a module's own settings only
-    /// while the module is on.
-    pub fn rows(width: f32, top: f32, values: &Values) -> Vec<Row> {
-        let mut rows = Vec::new();
-        let mut y = top;
-        let mut push = |rows: &mut Vec<Row>, action: Action, label: &'static str, height: f32| {
-            rows.push(Row { rect: [0.0, y, width, height], action, label });
-            y += height;
-        };
-        push(&mut rows, Action::Header, "Zoom", HEADER_H);
-        push(&mut rows, Action::Toggle("zoom"), "Zoom module", ROW_H);
-        if values.zoom {
-            push(&mut rows, Action::Range("zoom_level"), "Starting zoom", ROW_H);
-            push(&mut rows, Action::Toggle("zoom_smooth"), "Smooth zoom", ROW_H);
-            push(&mut rows, Action::Toggle("zoom_sensitivity"), "Slower turning", ROW_H);
-            push(&mut rows, Action::Toggle("zoom_hide_hud"), "Hide HUD while zooming", ROW_H);
-            push(&mut rows, Action::Toggle("zoom_middle_reset"), "Middle click resets", ROW_H);
-        }
-        push(&mut rows, Action::Header, "Fullbright", HEADER_H);
-        push(&mut rows, Action::Toggle("fullbright"), "Fullbright", ROW_H);
-        push(&mut rows, Action::Header, "HUD", HEADER_H);
-        push(&mut rows, Action::Toggle("hud"), "Show active modules", ROW_H);
-        if values.hud {
-            push(&mut rows, Action::Cycle("hud_corner"), "Corner", ROW_H);
-        }
-        rows
+    /// The panel centred in `screen` ([x, y, w, h]), shrunk to fit it.
+    pub fn panel_rect(screen: [f32; 4]) -> [f32; 4] {
+        let w = PANEL_W.min(screen[2].max(0.0));
+        let h = PANEL_H.min(screen[3].max(0.0));
+        let x = screen[0] + ((screen[2] - w) / 2.0).max(0.0);
+        let y = screen[1] + ((screen[3] - h) / 2.0).max(0.0);
+        [x, y, w, h]
     }
 
-    /// The panel centred in `screen` ([x, y, w, h]) and its rows laid out in it, for `values`.
-    pub fn layout(screen: [f32; 4], values: &Values) -> ([f32; 4], Vec<Row>) {
-        let probe = rows(PANEL_W - 2.0 * PAD, 0.0, values);
-        let height = TITLE_H
-            + probe.iter().map(|row| row.rect[3]).sum::<f32>()
-            + FOOTER_H;
-        let x = screen[0] + ((screen[2] - PANEL_W) / 2.0).max(0.0);
-        let y = screen[1] + ((screen[3] - height) / 2.0).max(0.0);
-        let mut rows = rows(PANEL_W - 2.0 * PAD, y + TITLE_H, values);
-        for row in &mut rows {
-            row.rect[0] = x + PAD;
+    /// The sidebar's rect within `panel`, and the main area's.
+    pub fn sidebar_rect(panel: [f32; 4]) -> [f32; 4] {
+        [panel[0], panel[1], SIDEBAR_W.min(panel[2]), panel[3]]
+    }
+
+    pub fn main_rect(panel: [f32; 4]) -> [f32; 4] {
+        let sidebar = SIDEBAR_W.min(panel[2]);
+        [panel[0] + sidebar, panel[1], (panel[2] - sidebar).max(0.0), panel[3]]
+    }
+
+    /// The × zone at the panel's top right.
+    pub fn close_zone(panel: [f32; 4]) -> Zone {
+        Zone {
+            rect: [panel[0] + panel[2] - 24.0, panel[1] + 8.0, 16.0, 16.0],
+            kind: ZoneKind::Close,
         }
-        ([x, y, PANEL_W, height], rows)
+    }
+
+    /// The sidebar's zones: Mods (active) and Settings.
+    pub fn nav_zones(panel: [f32; 4]) -> [Zone; 2] {
+        let sidebar = sidebar_rect(panel);
+        [
+            Zone {
+                rect: [sidebar[0] + 8.0, sidebar[1] + 44.0, (sidebar[2] - 16.0).max(0.0), 22.0],
+                kind: ZoneKind::NavMods,
+            },
+            Zone {
+                rect: [sidebar[0] + 8.0, sidebar[1] + 70.0, (sidebar[2] - 16.0).max(0.0), 22.0],
+                kind: ZoneKind::OpenSettings,
+            },
+        ]
+    }
+
+    /// The category pills' labels and widths, in order (0 all, 1 Zoom, 2 Fullbright).
+    pub const PILLS: [(usize, &str, f32); 3] =
+        [(0, "All", 36.0), (1, "Zoom", 52.0), (2, "Fullbright", 84.0)];
+
+    /// The pills' zones under the title, left to right.
+    pub fn pill_zones(panel: [f32; 4]) -> Vec<Zone> {
+        let main = main_rect(panel);
+        let mut zones = Vec::new();
+        let mut x = main[0] + PAD;
+        for &(index, _, width) in &PILLS {
+            zones.push(Zone {
+                rect: [x, panel[1] + 36.0, width, 18.0],
+                kind: ZoneKind::Pill(index),
+            });
+            x += width + GAP;
+        }
+        zones
+    }
+
+    /// Whether `module` shows under pill `filter`.
+    pub fn shown(module: Module, filter: usize) -> bool {
+        match filter {
+            1 => module == Module::Zoom,
+            2 => module == Module::Fullbright,
+            _ => true,
+        }
+    }
+
+    /// The cards' zones on the grid, for the modules `filter` shows, left to right, wrapping.
+    pub fn card_zones(panel: [f32; 4], filter: usize) -> Vec<Zone> {
+        let main = main_rect(panel);
+        let avail = (main[2] - 2.0 * PAD).max(0.0);
+        let cols = ((avail + GAP) / (CARD_W + GAP)) as usize;
+        let cols = cols.max(1);
+        let mut zones = Vec::new();
+        for (i, module) in MODULES.iter().copied().filter(|m| shown(*m, filter)).enumerate() {
+            let col = (i % cols) as f32;
+            let row = (i / cols) as f32;
+            zones.push(Zone {
+                rect: [
+                    main[0] + PAD + col * (CARD_W + GAP),
+                    panel[1] + 66.0 + row * (CARD_H + GAP),
+                    CARD_W,
+                    CARD_H,
+                ],
+                kind: ZoneKind::Card(module),
+            });
+        }
+        zones
+    }
+
+    /// A module detail page's chrome zones: back link, ×, sidebar nav.
+    pub fn detail_zones(panel: [f32; 4]) -> Vec<Zone> {
+        let main = main_rect(panel);
+        let mut zones = vec![Zone {
+            rect: [main[0] + PAD, panel[1] + 10.0, 76.0, 18.0],
+            kind: ZoneKind::Back,
+        }];
+        zones.extend(nav_zones(panel));
+        zones.push(close_zone(panel));
+        zones
+    }
+
+    /// The grid page's chrome zones: pills, cards, ×, sidebar nav.
+    pub fn grid_zones(panel: [f32; 4], filter: usize) -> Vec<Zone> {
+        let mut zones = pill_zones(panel);
+        zones.extend(card_zones(panel, filter));
+        zones.extend(nav_zones(panel));
+        zones.push(close_zone(panel));
+        zones
+    }
+
+    /// One module's settings rows, top to bottom: its own settings only while it is on.
+    pub fn module_rows(
+        module: Module,
+        x: f32,
+        top: f32,
+        width: f32,
+        values: &Values,
+    ) -> Vec<Row> {
+        let mut rows = Vec::new();
+        let mut y = top;
+        let mut push = |rows: &mut Vec<Row>, action: Action, label: &'static str| {
+            rows.push(Row { rect: [x, y, width, ROW_H], action, label });
+            y += ROW_H;
+        };
+        match module {
+            Module::Zoom => {
+                push(&mut rows, Action::Toggle("zoom"), "Zoom module");
+                if values.zoom {
+                    push(&mut rows, Action::Range("zoom_level"), "Starting zoom");
+                    push(&mut rows, Action::Toggle("zoom_smooth"), "Smooth zoom");
+                    push(&mut rows, Action::Toggle("zoom_sensitivity"), "Slower turning");
+                    push(&mut rows, Action::Toggle("zoom_hide_hud"), "Hide HUD while zooming");
+                    push(&mut rows, Action::Toggle("zoom_middle_reset"), "Middle click resets");
+                }
+            }
+            Module::Fullbright => {
+                push(&mut rows, Action::Toggle("fullbright"), "Fullbright");
+            }
+        }
+        rows
     }
 
     /// The step a click at `mouse` on a range row means: left third down, right third up.
@@ -425,16 +562,6 @@ mod menu {
             1.0
         } else {
             0.0
-        }
-    }
-
-    /// The choice row's shown value: the corner's name in plain words.
-    pub fn corner_label(index: usize) -> &'static str {
-        match index.min(super::hud::CORNERS.len() - 1) {
-            0 => "Top left",
-            1 => "Top right",
-            2 => "Bottom left",
-            _ => "Bottom right",
         }
     }
 }
@@ -449,6 +576,12 @@ struct State {
     /// A click outside the panel asked (in a hook that only reads) for the screen to close;
     /// the next tick, which holds `&mut`, closes it.
     menu_close: bool,
+    /// The panel's current page (grid or a module's detail), and the grid's pill filter.
+    menu_view: menu::View,
+    menu_filter: usize,
+    /// The sidebar's Settings asked (in a hook that only reads) to open the mod's page in
+    /// Options > Mods; the next tick, which holds `&mut`, does it.
+    menu_open_settings: bool,
     /// What the FullBright module last got the game to take.
     fb_sync: fullbright::Sync,
     /// A FullBright value asked for outside the tick (the ClickGUI, the settings page): the
@@ -549,32 +682,77 @@ impl Menu {
         if close && host.mod_screen() == Some(ID) {
             host.mod_screen_close(ID);
         }
+        let open_settings = self.state().menu_open_settings;
+        if open_settings {
+            self.state().menu_open_settings = false;
+            if host.mod_screen() == Some(ID) {
+                host.mod_screen_close(ID);
+            }
+            let _ = host.open_mod_settings(ID);
+        }
         let down = host.is_down(ID, menu::KEY);
         let was_down = self.state().menu_down;
         if down && !was_down {
             if host.mod_screen() == Some(ID) {
                 host.mod_screen_close(ID);
             } else if host.on(ID) && host.playing() {
+                self.state().menu_view = menu::View::Grid;
                 let _ = host.mod_screen_open(ID);
             }
         }
         self.state().menu_down = down;
     }
 
-    /// Applies a click on the panel: a row's action writes its setting (the tick then applies
-    /// FullBright, the next frame redraws). True when the click was outside the panel and the
-    /// screen should close — done by the caller, whose hook may not hold `&mut`.
+    /// Applies a click on the panel: chrome zones navigate (cards, pills, back, sidebar),
+    /// a detail row's action writes its setting (the tick then applies FullBright, the next
+    /// frame redraws). True when the click was outside the panel and the screen should close
+    /// — done by the caller, whose hook may not hold `&mut`.
     fn menu_click(&self, host: &dyn ClientHost, screen: [f32; 4], mouse: [f32; 2]) -> bool {
         let values = menu::Values::read(host);
-        let (panel, rows) = menu::layout(screen, &values);
+        let view = self.state().menu_view;
+        let filter = self.state().menu_filter;
+        let panel = menu::panel_rect(screen);
         if !menu::inside(mouse, panel) {
             return true;
         }
+        let zones = match view {
+            menu::View::Grid => menu::grid_zones(panel, filter),
+            menu::View::Detail(_) => menu::detail_zones(panel),
+        };
+        for zone in &zones {
+            if !menu::inside(mouse, zone.rect) {
+                continue;
+            }
+            match zone.kind {
+                menu::ZoneKind::Close => return true,
+                menu::ZoneKind::OpenSettings => {
+                    self.state().menu_open_settings = true;
+                    return false;
+                }
+                menu::ZoneKind::NavMods | menu::ZoneKind::Back => {
+                    self.state().menu_view = menu::View::Grid;
+                    return false;
+                }
+                menu::ZoneKind::Pill(index) => {
+                    self.state().menu_filter = index;
+                    return false;
+                }
+                menu::ZoneKind::Card(module) => {
+                    self.state().menu_view = menu::View::Detail(module);
+                    return false;
+                }
+            }
+        }
+        let menu::View::Detail(module) = view else {
+            return false;
+        };
+        let main = menu::main_rect(panel);
+        let rows =
+            menu::module_rows(module, main[0] + menu::PAD, panel[1] + 58.0, main[2] - 2.0 * menu::PAD, &values);
         let Some(row) = rows.iter().find(|row| menu::inside(mouse, row.rect)) else {
             return false;
         };
         match row.action {
-            menu::Action::Header => {}
             menu::Action::Toggle(key) => {
                 let on = !host.setting_bool(key).unwrap_or(false);
                 host.set_setting(ID, key, if on { "true" } else { "false" });
@@ -598,11 +776,6 @@ impl Menu {
                     };
                     host.set_setting(ID, key, &text);
                 }
-            }
-            menu::Action::Cycle(key) => {
-                let options = if key == "hud_corner" { hud::CORNERS.len() } else { 1 };
-                let next = (host.setting_choice(key).map_or(0, |i| i as usize) + 1) % options;
-                host.set_setting(ID, key, &next.to_string());
             }
         }
         false
@@ -644,8 +817,6 @@ impl Hooks for Menu {
             ("zoom_hide_hud", "astral_menu.category.zoom"),
             ("zoom_middle_reset", "astral_menu.category.zoom"),
             ("fullbright", "astral_menu.category.fullbright"),
-            ("hud", "astral_menu.category.hud"),
-            ("hud_corner", "astral_menu.category.hud"),
         ] {
             let _ = r.categorize_setting(key, category);
         }
@@ -658,7 +829,6 @@ impl Hooks for Menu {
         ] {
             let _ = r.show_setting_when_choice(key, "zoom", SettingValue::Toggle(true));
         }
-        let _ = r.show_setting_when_choice("hud_corner", "hud", SettingValue::Toggle(true));
     }
 
     fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
@@ -706,40 +876,6 @@ impl Hooks for Menu {
         if self.state().zoom.hides_hands() { Flow::Cancel } else { Flow::Continue }
     }
 
-    /// The box of what is on, in its corner; nothing when the HUD is off or nothing is on.
-    fn render_gui_post(&self, host: &dyn ClientHost, event: &mut RenderGuiPostEvent<'_>) {
-        if !host.on(ID) || !host.setting_bool("hud").unwrap_or(true) {
-            return;
-        }
-        let zoom_on = host.setting_bool("zoom").unwrap_or(true);
-        let factor = self.state().zoom.view().map(|z| z.factor);
-        let lines = hud::lines(zoom_on, factor, host.fullbright());
-        if lines.is_empty() {
-            return;
-        }
-        let corner = hud::CORNERS[host
-            .setting_choice("hud_corner")
-            .map_or(0, |i| i as usize)
-            .min(hud::CORNERS.len() - 1)]
-        .0;
-        if !host.native_corner_shown(corner) {
-            return;
-        }
-        let draw = &mut *event.draw;
-        let widest = lines.iter().map(|(text, _)| draw.text_width(text)).fold(0.0, f32::max);
-        let [w, h] = hud::box_size(widest, lines.len());
-        let (x, y) = event.corners.place(corner, w, h);
-        draw.fill([x, y, w, h], hud::BACKGROUND);
-        for (i, (text, color)) in lines.iter().enumerate() {
-            draw.text(
-                text,
-                [x + hud::PADDING, y + hud::PADDING + i as f32 * hud::LINE],
-                *color,
-                true,
-            );
-        }
-    }
-
     /// The player changed one of our settings on its page: the new value is kept already, so
     /// FullBright's is applied now, directly.
     fn setting_changed(&self, host: &mut dyn ClientHost, event: &mut SettingChangedEvent<'_>) {
@@ -754,90 +890,168 @@ impl Hooks for Menu {
         }
     }
 
-    /// Our ClickGUI over the world: the panel on our own screen, its rows from the settings.
+    /// Our ClickGUI over the world, OneClient-shaped: sidebar with title and nav, then either
+    /// the Mods grid (category pills over module cards) or one module's detail page.
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
         if event.screen.id != "mod" || host.mod_screen() != Some(ID) {
             return;
         }
         let values = menu::Values::read(host);
-        let (panel, rows) = menu::layout(event.screen.rect, &values);
+        let view = self.state().menu_view;
+        let filter = self.state().menu_filter;
+        let panel = menu::panel_rect(event.screen.rect);
         let mouse = event.screen.mouse;
+        let sidebar = menu::sidebar_rect(panel);
+        let main = menu::main_rect(panel);
         let draw = &mut *event.draw;
-        draw.fill(panel, menu::BACKGROUND);
+
+        draw.fill(panel, menu::PANEL);
+        draw.fill(sidebar, menu::SIDEBAR);
+        draw.text_scaled("ASTRAL", [sidebar[0] + 10.0, sidebar[1] + 12.0], menu::ACCENT, true, 1.5);
+        for zone in menu::nav_zones(panel) {
+            let hovered = menu::inside(mouse, zone.rect);
+            let (label, active) = match zone.kind {
+                menu::ZoneKind::NavMods => ("Mods", true),
+                _ => ("Settings", false),
+            };
+            if active {
+                draw.fill(zone.rect, menu::ACCENT);
+            } else if hovered {
+                draw.fill(zone.rect, menu::HOVER);
+            }
+            draw.text(
+                label,
+                [zone.rect[0] + 8.0, zone.rect[1] + 6.0],
+                if active { menu::INK } else { menu::DIM },
+                true,
+            );
+        }
         draw.text(
-            "Astral Menu",
-            [panel[0] + menu::PAD, panel[1] + 5.0],
-            menu::INK,
+            "0.2.0",
+            [sidebar[0] + 10.0, sidebar[1] + sidebar[3] - 14.0],
+            menu::DIM,
             true,
         );
-        for row in &rows {
-            let hovered = menu::inside(mouse, row.rect);
-            match row.action {
-                menu::Action::Header => {
-                    draw.fill(row.rect, menu::HEADER);
+        let close = menu::close_zone(panel);
+        draw.text("X", [close.rect[0] + 3.0, close.rect[1] + 3.0], menu::DIM, true);
+
+        match view {
+            menu::View::Grid => {
+                draw.text("Mods", [main[0] + menu::PAD, panel[1] + 10.0], menu::INK, true);
+                for zone in menu::pill_zones(panel) {
+                    let menu::ZoneKind::Pill(index) = zone.kind else { continue };
+                    let label = menu::PILLS
+                        .iter()
+                        .find(|(i, _, _)| *i == index)
+                        .map(|(_, label, _)| *label)
+                        .unwrap_or("");
+                    let active = index == filter;
+                    draw.fill(zone.rect, if active { menu::ACCENT } else { menu::PILL_OFF });
+                    if !active && menu::inside(mouse, zone.rect) {
+                        draw.fill(zone.rect, menu::HOVER);
+                    }
+                    draw.text(label, [zone.rect[0] + 8.0, zone.rect[1] + 5.0], menu::INK, true);
+                }
+                for zone in menu::card_zones(panel, filter) {
+                    let menu::ZoneKind::Card(module) = zone.kind else { continue };
+                    let rect = zone.rect;
+                    draw.fill_gradient(rect, menu::CARD_TOP, menu::CARD_BOTTOM);
+                    let scale = if module == menu::Module::Zoom { 2.5 } else { 1.8 };
+                    let glyph_w = draw.text_width(module.glyph()) * scale;
+                    draw.text_scaled(
+                        module.glyph(),
+                        [rect[0] + (rect[2] - glyph_w) / 2.0, rect[1] + 14.0],
+                        menu::INK,
+                        true,
+                        scale,
+                    );
+                    let blurb = module.blurb();
                     draw.text(
-                        row.label,
-                        [row.rect[0], row.rect[1] + 3.0],
+                        blurb,
+                        [rect[0] + (rect[2] - draw.text_width(blurb)) / 2.0, rect[1] + 52.0],
+                        menu::DIM,
+                        true,
+                    );
+                    let bar = [rect[0], rect[1] + rect[3] - 20.0, rect[2], 20.0];
+                    draw.fill(
+                        bar,
+                        if values.enabled(module) { menu::ACCENT } else { menu::BAR_OFF },
+                    );
+                    let name = module.label();
+                    draw.text(
+                        name,
+                        [bar[0] + (bar[2] - draw.text_width(name)) / 2.0, bar[1] + 6.0],
                         menu::INK,
                         true,
                     );
+                    if menu::inside(mouse, rect) {
+                        draw.fill(rect, menu::HOVER);
+                    }
                 }
-                menu::Action::Toggle(key) | menu::Action::Cycle(key) => {
-                    if hovered {
+            }
+            menu::View::Detail(module) => {
+                draw.text("< Mods", [main[0] + menu::PAD, panel[1] + 13.0], menu::DIM, true);
+                draw.text_scaled(
+                    module.label(),
+                    [main[0] + menu::PAD, panel[1] + 32.0],
+                    menu::INK,
+                    true,
+                    1.5,
+                );
+                let rows = menu::module_rows(
+                    module,
+                    main[0] + menu::PAD,
+                    panel[1] + 58.0,
+                    main[2] - 2.0 * menu::PAD,
+                    &values,
+                );
+                for row in &rows {
+                    if menu::inside(mouse, row.rect) {
                         draw.fill(row.rect, menu::HOVER);
                     }
-                    draw.text(
-                        row.label,
-                        [row.rect[0], row.rect[1] + 4.0],
-                        menu::INK,
-                        true,
-                    );
-                    let (value, color) = match row.action {
-                        menu::Action::Toggle(_) => {
-                            if values.toggle(key) {
+                    match row.action {
+                        menu::Action::Toggle(key) => {
+                            draw.text(
+                                row.label,
+                                [row.rect[0], row.rect[1] + 4.0],
+                                menu::INK,
+                                true,
+                            );
+                            let (value, color) = if values.toggle(key) {
                                 ("ON", menu::ON)
                             } else {
                                 ("OFF", menu::OFF)
-                            }
+                            };
+                            let at =
+                                row.rect[0] + row.rect[2] - menu::PAD - draw.text_width(value);
+                            draw.text(value, [at, row.rect[1] + 4.0], color, true);
                         }
-                        _ => (menu::corner_label(values.hud_corner), menu::INK),
-                    };
-                    let at = row.rect[0] + row.rect[2] - menu::PAD - draw.text_width(value);
-                    draw.text(value, [at, row.rect[1] + 4.0], color, true);
-                }
-                menu::Action::Range(_) => {
-                    if hovered {
-                        draw.fill(row.rect, menu::HOVER);
+                        menu::Action::Range(_) => {
+                            draw.text(
+                                row.label,
+                                [row.rect[0], row.rect[1] + 4.0],
+                                menu::INK,
+                                true,
+                            );
+                            let value = format!("{:.0}x", values.zoom_level);
+                            let at =
+                                row.rect[0] + row.rect[2] - menu::PAD - draw.text_width(&value);
+                            let third = row.rect[2] / 3.0;
+                            for (arrow, zone_x) in [("<", 0.0), (">", 2.0 * third)] {
+                                let centre = row.rect[0] + zone_x + third / 2.0;
+                                draw.text(
+                                    arrow,
+                                    [centre - draw.text_width(arrow) / 2.0, row.rect[1] + 4.0],
+                                    menu::INK,
+                                    true,
+                                );
+                            }
+                            draw.text(&value, [at, row.rect[1] + 4.0], menu::INK, true);
+                        }
                     }
-                    draw.text(
-                        row.label,
-                        [row.rect[0], row.rect[1] + 4.0],
-                        menu::INK,
-                        true,
-                    );
-                    let value = format!("{:.0}x", values.zoom_level);
-                    let at = row.rect[0] + row.rect[2] - menu::PAD - draw.text_width(&value);
-                    let third = row.rect[2] / 3.0;
-                    for (arrow, zone) in [("<", 0.0), (">", 2.0 * third)] {
-                        let centre = row.rect[0] + zone + third / 2.0;
-                        draw.text(
-                            arrow,
-                            [centre - draw.text_width(arrow) / 2.0, row.rect[1] + 4.0],
-                            menu::INK,
-                            true,
-                        );
-                    }
-                    draw.text(&value, [at, row.rect[1] + 4.0], menu::INK, true);
                 }
             }
         }
-        let footer_top = panel[1] + panel[3] - menu::FOOTER_H;
-        draw.text(
-            "Right Shift / Esc: close",
-            [panel[0] + menu::PAD, footer_top + 3.0],
-            menu::OFF,
-            true,
-        );
     }
 
     /// A click on our screen: a row acts, outside the panel closes (the next tick closes it:
@@ -969,43 +1183,45 @@ mod tests {
     }
 
     #[test]
-    fn the_hud_lists_what_is_on() {
-        assert!(hud::lines(false, None, false).is_empty());
+    fn the_menu_panel_is_centred_and_clamped() {
         assert_eq!(
-            hud::lines(true, None, true),
-            vec![
-                ("Zoom".to_owned(), hud::INK),
-                ("FullBright".to_owned(), hud::ACCENT)
-            ]
+            menu::panel_rect([0.0, 0.0, 640.0, 360.0]),
+            [(640.0 - menu::PANEL_W) / 2.0, (360.0 - menu::PANEL_H) / 2.0, menu::PANEL_W, menu::PANEL_H]
         );
-        assert_eq!(
-            hud::lines(true, Some(5.0), false),
-            vec![("Zoom x5.0".to_owned(), hud::INK)]
-        );
-        assert_eq!(hud::box_size(30.0, 1), [34.0, 15.0]);
-        assert_eq!(hud::box_size(30.0, 2), [34.0, 26.0]);
+        assert_eq!(menu::panel_rect([0.0, 0.0, 300.0, 200.0]), [0.0, 0.0, 300.0, 200.0]);
     }
 
     #[test]
-    fn the_menu_lays_out_only_what_is_on() {
-        let all_on = menu::Values {
+    fn the_grid_cards_follow_the_pill_filter() {
+        let panel = menu::panel_rect([0.0, 0.0, 640.0, 360.0]);
+        let cards = |filter: usize| {
+            menu::card_zones(panel, filter)
+                .iter()
+                .filter(|zone| matches!(zone.kind, menu::ZoneKind::Card(_)))
+                .count()
+        };
+        assert_eq!(cards(0), 2, "All shows both modules");
+        assert_eq!(cards(1), 1, "Zoom pill shows Zoom only");
+        assert_eq!(cards(2), 1, "Fullbright pill shows Fullbright only");
+        let zones = menu::card_zones(panel, 0);
+        assert!(zones.iter().all(|zone| menu::inside([zone.rect[0], zone.rect[1]], panel)));
+    }
+
+    #[test]
+    fn detail_rows_follow_the_module_switch() {
+        let on = menu::Values {
             zoom: true,
             zoom_level: 4.0,
+            zoom_smooth: true,
+            zoom_sensitivity: true,
+            zoom_hide_hud: false,
+            zoom_middle_reset: false,
             fullbright: true,
-            hud: true,
-            hud_corner: 0,
         };
-        let (panel, rows) = menu::layout([0.0, 0.0, 320.0, 240.0], &all_on);
-        assert_eq!(panel[2], menu::PANEL_W);
-        assert_eq!(panel[0], (320.0 - menu::PANEL_W) / 2.0);
-        // 3 headers + module toggles + zoom's 5 own rows + the corner row.
-        assert_eq!(rows.len(), 3 + 3 + 5 + 1);
-        assert!(rows.iter().all(|row| menu::inside([row.rect[0], row.rect[1]], panel)));
-
-        let bare = menu::Values { zoom: false, hud: false, ..all_on };
-        let (_, rows) = menu::layout([0.0, 0.0, 320.0, 240.0], &bare);
-        assert_eq!(rows.len(), 3 + 3, "headers and the three module toggles alone");
-        assert!(rows.iter().all(|row| row.action != menu::Action::Cycle("hud_corner")));
+        let off = menu::Values { zoom: false, ..on };
+        assert_eq!(menu::module_rows(menu::Module::Zoom, 0.0, 0.0, 100.0, &on).len(), 6);
+        assert_eq!(menu::module_rows(menu::Module::Zoom, 0.0, 0.0, 100.0, &off).len(), 1);
+        assert_eq!(menu::module_rows(menu::Module::Fullbright, 0.0, 0.0, 100.0, &on).len(), 1);
     }
 
     #[test]
@@ -1017,7 +1233,5 @@ mod tests {
         assert_eq!(menu::range_step([101.0, 8.0], rect), -1.0);
         assert_eq!(menu::range_step([145.0, 8.0], rect), 0.0);
         assert_eq!(menu::range_step([189.0, 8.0], rect), 1.0);
-        assert_eq!(menu::corner_label(0), "Top left");
-        assert_eq!(menu::corner_label(99), "Bottom right");
     }
 }

@@ -1,6 +1,6 @@
 # Astral Menu
 
-A bundle of client mods for Horizon in a single `.hmod` — a bit like Lunar Client or OneClient group their mods: press the menu key (Right Shift by default) for a OneClient-shaped menu over the world (sidebar, module cards with category pills, then one detail page per module), each module also gets its own key (Options > Controls) and its settings on the mod's page (Options > Mods > Astral Menu, grouped in sections per module). There is no status HUD listing the modules on purpose: when a real HUD module lands (FPS counter, coordinates…), it will draw in a corner, and only HUD modules will.
+A bundle of client mods for Horizon in a single `.hmod` — a bit like Lunar Client or OneClient group their mods: press the menu key (Right Shift by default) for a OneClient-shaped menu over the world (Horizon-coloured sidebar, searchable sortable card grid under category tabs, one detail page per module with switches and sliders, animated open/page/tab transitions), each module also gets its own key (Options > Controls) and its settings on the mod's page (Options > Mods > Astral Menu, grouped in sections per module). There is no status HUD listing the modules on purpose: when a real HUD module lands (FPS counter, coordinates…), it will draw in a corner, and only HUD modules will.
 
 Modules so far:
 
@@ -13,7 +13,7 @@ Copy `astral_menu.hmod` (built by GitHub Actions, see the repo's Actions tab) in
 
 ## Settings
 
-- **Menu:** Right Shift opens the menu (click a card for its settings, `‹`/`›` on the zoom row to step it, the sidebar's Settings opens the full settings page, click outside or press Right Shift/Esc to close). The panel and the settings page write the same settings.
+- **Menu:** Right Shift opens the menu (click a card for its settings, its name bar to flip it in place, the star to favorite it; Ctrl+K focuses search; Esc goes back a page; the sidebar's Settings opens the full settings page). The panel and the settings page write the same settings.
 - **Keys:** Options > Controls, under Astral Menu. Kept as `key.astral_menu.…` in `horizon-mods.txt`.
 - **Options > Mods > Astral Menu > Config:** each module on/off, starting zoom (2x to 10x, default 4x), smooth zoom, slower turning, hide the HUD while zooming, middle click resets, and the Fullbright state. Kept in `horizon-mods/.horizon-mod-data/astral_menu/`.
 

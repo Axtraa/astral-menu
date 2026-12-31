@@ -11,7 +11,8 @@
 use std::sync::Mutex;
 
 use mod_api::{
-    ClientHost, ClientTickPostEvent, ClientTickPreEvent, Flow, Hooks, KeyConflictContext,
+    ClientHost, ClientOption, ClientOptionValue, ClientTickPostEvent, ClientTickPreEvent, Flow,
+    Hooks, KeyConflictContext,
     KeyRegistration, MouseButtonPreEvent, MouseScrollingEvent, RegistrationContext, Registrar,
     RenderGuiPreEvent, RenderHandEvent, ScreenMouseButtonPressedPreEvent,
     ScreenRenderPostEvent, SettingChangedEvent, SettingSpec, SettingValue, ZoomEvent,
@@ -23,7 +24,7 @@ pub const ID: &str = "astral_menu";
 /// Every setting the player picks on the mod's page in Options > Mods, grouped by module:
 /// `zoom` switches the Zoom module off (its sub-settings only apply while it is on), `fullbright`
 /// is the FullBright module's state (the key flips it, the page shows it).
-pub fn settings() -> [SettingSpec; 7] {
+pub fn settings() -> [SettingSpec; 8] {
     [
         SettingSpec::toggle("zoom", "astral_menu.setting.zoom", true)
             .tooltip("astral_menu.setting.zoom.tooltip"),
@@ -46,6 +47,8 @@ pub fn settings() -> [SettingSpec; 7] {
             .tooltip("astral_menu.setting.zoom_middle_reset.tooltip"),
         SettingSpec::toggle("fullbright", "astral_menu.setting.fullbright", false)
             .tooltip("astral_menu.setting.fullbright.tooltip"),
+        SettingSpec::toggle("fullbright_gamma", "astral_menu.setting.fullbright_gamma", true)
+            .tooltip("astral_menu.setting.fullbright_gamma.tooltip"),
     ]
 }
 
@@ -319,6 +322,7 @@ mod menu {
         pub zoom_hide_hud: bool,
         pub zoom_middle_reset: bool,
         pub fullbright: bool,
+        pub fullbright_gamma: bool,
     }
 
     impl Values {
@@ -334,6 +338,7 @@ mod menu {
                 zoom_hide_hud: host.setting_bool("zoom_hide_hud").unwrap_or(false),
                 zoom_middle_reset: host.setting_bool("zoom_middle_reset").unwrap_or(false),
                 fullbright: host.setting_bool("fullbright").unwrap_or(false),
+                fullbright_gamma: host.setting_bool("fullbright_gamma").unwrap_or(true),
             }
         }
 
@@ -346,6 +351,7 @@ mod menu {
                 "zoom_hide_hud" => self.zoom_hide_hud,
                 "zoom_middle_reset" => self.zoom_middle_reset,
                 "fullbright" => self.fullbright,
+                "fullbright_gamma" => self.fullbright_gamma,
                 _ => false,
             }
         }
@@ -549,6 +555,13 @@ mod menu {
             }
             Module::Fullbright => {
                 push(&mut rows, Action::Toggle("fullbright"), "Fullbright");
+                if values.fullbright {
+                    push(
+                        &mut rows,
+                        Action::Toggle("fullbright_gamma"),
+                        "Gamma max on servers",
+                    );
+                }
             }
         }
         rows
@@ -587,6 +600,8 @@ struct State {
     /// A FullBright value asked for outside the tick (the ClickGUI, the settings page): the
     /// next tick applies it directly, without re-reading the setting.
     fb_pending: Option<bool>,
+    /// The vanilla Brightness value the gamma fallback replaced, while it is raised.
+    fb_gamma_saved: Option<f64>,
 }
 
 #[derive(Default)]
@@ -638,6 +653,7 @@ impl Menu {
                 let ok = host.set_fullbright(off);
                 self.state().fb_sync.settled(off, ok);
             }
+            self.restore_gamma(host);
             self.state().fb_down = false;
             return;
         }
@@ -670,6 +686,46 @@ impl Menu {
             let ok = host.set_fullbright(on);
             self.state().fb_sync.settled(on, ok);
         }
+        self.tick_gamma(host, wanted);
+    }
+
+    /// Puts the vanilla Brightness back, if the gamma fallback raised it.
+    fn restore_gamma(&self, host: &mut dyn ClientHost) {
+        let saved = self.state().fb_gamma_saved;
+        if let Some(saved) = saved {
+            self.state().fb_gamma_saved = None;
+            let _ = host.set_client_option(
+                ClientOption::Brightness,
+                ClientOptionValue::Float(saved),
+            );
+        }
+    }
+
+    /// The gamma fallback: where the game holds its own FullBright off (a remote server), the
+    /// wanted FullBright cannot show, so raise vanilla Brightness to its maximum instead —
+    /// saving the player's value first, and restoring it when FullBright shows again, is
+    /// turned off, or the fallback is disabled.
+    fn tick_gamma(&self, host: &mut dyn ClientHost, wanted: bool) {
+        let enabled = host.setting_bool("fullbright_gamma").unwrap_or(true);
+        if wanted && enabled && !host.fullbright() {
+            // Probe: refused means held (a remote server); taken means it shows next tick.
+            if host.set_fullbright(true) {
+                self.state().fb_sync.settled(true, true);
+                self.restore_gamma(host);
+            } else {
+                let saved = self.state().fb_gamma_saved;
+                if saved.is_none() {
+                    let current = f64::from(host.graphics_options().brightness);
+                    self.state().fb_gamma_saved = Some(current);
+                    let _ = host.set_client_option(
+                        ClientOption::Brightness,
+                        ClientOptionValue::Float(1.0),
+                    );
+                }
+            }
+            return;
+        }
+        self.restore_gamma(host);
     }
 
     /// One tick of the menu key: a fresh press opens our screen, pressed again while it is open
@@ -817,6 +873,7 @@ impl Hooks for Menu {
             ("zoom_hide_hud", "astral_menu.category.zoom"),
             ("zoom_middle_reset", "astral_menu.category.zoom"),
             ("fullbright", "astral_menu.category.fullbright"),
+            ("fullbright_gamma", "astral_menu.category.fullbright"),
         ] {
             let _ = r.categorize_setting(key, category);
         }
@@ -829,6 +886,7 @@ impl Hooks for Menu {
         ] {
             let _ = r.show_setting_when_choice(key, "zoom", SettingValue::Toggle(true));
         }
+        let _ = r.show_setting_when_choice("fullbright_gamma", "fullbright", SettingValue::Toggle(true));
     }
 
     fn client_tick_pre(&self, host: &mut dyn ClientHost, _: &mut ClientTickPreEvent) {
@@ -1217,11 +1275,14 @@ mod tests {
             zoom_hide_hud: false,
             zoom_middle_reset: false,
             fullbright: true,
+            fullbright_gamma: true,
         };
         let off = menu::Values { zoom: false, ..on };
         assert_eq!(menu::module_rows(menu::Module::Zoom, 0.0, 0.0, 100.0, &on).len(), 6);
         assert_eq!(menu::module_rows(menu::Module::Zoom, 0.0, 0.0, 100.0, &off).len(), 1);
-        assert_eq!(menu::module_rows(menu::Module::Fullbright, 0.0, 0.0, 100.0, &on).len(), 1);
+        assert_eq!(menu::module_rows(menu::Module::Fullbright, 0.0, 0.0, 100.0, &on).len(), 2);
+        let off = menu::Values { fullbright: false, ..on };
+        assert_eq!(menu::module_rows(menu::Module::Fullbright, 0.0, 0.0, 100.0, &off).len(), 1);
     }
 
     #[test]

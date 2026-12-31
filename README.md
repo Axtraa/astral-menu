@@ -5,7 +5,7 @@ A bundle of client mods for Horizon in a single `.hmod` — a bit like Lunar Cli
 Modules so far:
 
 - **Zoom** (ported from [Zoooom](https://github.com/Axtraa/zoooom)): hold a key (Z by default) to zoom in, turn the mouse wheel while holding it to zoom further in or out (1.25x to 10x); the arms are not drawn while zooming.
-- **Fullbright**: press a key (B by default) to toggle full brightness. This is Horizon's own switch (the same one as in Video Settings): Horizon holds it off on other people's servers (remote servers such as Hypixel included — the game forces the renderer back to regular light there, for every mod), and there is nothing a mod can do about that through the API; your setting is kept and applied as soon as you are back in a world of your own.
+- **Fullbright**: press a key (B by default) to toggle full brightness. This is Horizon's own switch (the same one as in Video Settings): Horizon holds it off on other people's servers (remote servers such as Hypixel included — the game forces the renderer back to regular light there, for every mod), and there is nothing a mod can do about that through the API. With **Gamma max on servers** on (default), the mod then raises the vanilla Brightness option to its maximum instead, restoring your previous brightness when you leave the server or turn Fullbright off. Not a true fullbright, but much brighter caves everywhere.
 
 ## Install
 

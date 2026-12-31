@@ -18,5 +18,7 @@
   "astral_menu.setting.zoom_middle_reset": "Zoom : clic molette = reset",
   "astral_menu.setting.zoom_middle_reset.tooltip": "Pendant que tu maintiens la touche Zoom, le clic molette revient au zoom de départ au lieu de sélectionner un bloc.",
   "astral_menu.setting.fullbright": "Fullbright",
-  "astral_menu.setting.fullbright.tooltip": "Affiche le monde avec la lumière maximale. C'est le même interrupteur que le Fullbright d'Horizon dans Paramètres vidéo ; appuie sur la touche Fullbright pour le basculer. Horizon le désactive sur les serveurs des autres."
+  "astral_menu.setting.fullbright.tooltip": "Affiche le monde avec la lumière maximale. C'est le même interrupteur que le Fullbright d'Horizon dans Paramètres vidéo ; appuie sur la touche Fullbright pour le basculer. Horizon le désactive sur les serveurs des autres.",
+  "astral_menu.setting.fullbright_gamma": "Fullbright : gamma max sur les serveurs",
+  "astral_menu.setting.fullbright_gamma.tooltip": "Quand Horizon bloque le Fullbright (serveurs distants comme Hypixel), met la luminosité vanilla au maximum à la place. Ton ancien réglage de luminosité est restauré en quittant le serveur ou en désactivant le Fullbright."
 }

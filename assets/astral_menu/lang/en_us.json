@@ -18,5 +18,7 @@
   "astral_menu.setting.zoom_middle_reset": "Zoom: middle click resets",
   "astral_menu.setting.zoom_middle_reset.tooltip": "While you hold the Zoom key, the middle mouse button goes back to the starting zoom instead of picking a block.",
   "astral_menu.setting.fullbright": "Fullbright",
-  "astral_menu.setting.fullbright.tooltip": "Draws the world at full light. The same switch as Horizon's own Fullbright in Video Settings; press the Fullbright key to flip it. Horizon keeps it off on other people's servers."
+  "astral_menu.setting.fullbright.tooltip": "Draws the world at full light. The same switch as Horizon's own Fullbright in Video Settings; press the Fullbright key to flip it. Horizon keeps it off on other people's servers.",
+  "astral_menu.setting.fullbright_gamma": "Fullbright: gamma fallback on servers",
+  "astral_menu.setting.fullbright_gamma.tooltip": "When Horizon holds Fullbright off (remote servers like Hypixel), raise the vanilla Brightness option to maximum instead. Your previous brightness is restored when you leave the server or turn Fullbright off."
 }

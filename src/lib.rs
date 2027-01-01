@@ -51,7 +51,7 @@ pub fn settings() -> [SettingSpec; 9] {
             .tooltip("astral_menu.setting.fullbright.tooltip"),
         SettingSpec::toggle("fullbright_gamma", "astral_menu.setting.fullbright_gamma", true)
             .tooltip("astral_menu.setting.fullbright_gamma.tooltip"),
-        SettingSpec::range("fullbright_boost", "astral_menu.setting.fullbright_boost", 1.0, 3.0, 0.5, 2.0)
+        SettingSpec::range("fullbright_boost", "astral_menu.setting.fullbright_boost", 1.0, 3.0, 0.5, 1.5)
             .tooltip("astral_menu.setting.fullbright_boost.tooltip"),
     ]
 }
@@ -367,7 +367,7 @@ mod menu {
                 fullbright_gamma: host.setting_bool("fullbright_gamma").unwrap_or(true),
                 fullbright_boost: host
                     .setting_f64("fullbright_boost")
-                    .unwrap_or(2.0)
+                    .unwrap_or(1.5)
                     .clamp(1.0, 3.0),
             }
         }
@@ -398,7 +398,7 @@ mod menu {
     /// The range settings' (min, max, step, default), by key.
     pub fn range_params(key: &str) -> (f64, f64, f64, f64) {
         if key == "fullbright_boost" {
-            (1.0, 3.0, 0.5, 2.0)
+            (1.0, 3.0, 0.5, 1.5)
         } else {
             (super::zoom::LEVEL_MIN, super::zoom::LEVEL_MAX, 1.0, super::zoom::LEVEL_DEFAULT)
         }
@@ -1571,7 +1571,7 @@ impl Hooks for Menu {
         if !host.setting_bool(fullbright::SETTING).unwrap_or(false) {
             return;
         }
-        let boost = host.setting_f64("fullbright_boost").unwrap_or(2.0).clamp(1.0, 3.0);
+        let boost = host.setting_f64("fullbright_boost").unwrap_or(1.5).clamp(1.0, 3.0);
         if boost <= 1.0 {
             return;
         }
